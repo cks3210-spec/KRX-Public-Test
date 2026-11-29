@@ -16244,8 +16244,9 @@
       "profit": 23008450071,
       "revenue": 197662693140
     },
+    "amount_basis": "ANNUAL",
+    "archive_observed_market_date": "20261127",
     "corp_code": "00121154",
-    "fetched_utc": "2026-11-17T10:37:07.670768+00:00",
     "fs_div": "CFS",
     "matched_accounts": {
       "assets": 1,
@@ -16254,8 +16255,14 @@
       "profit": 1,
       "revenue": 1
     },
+    "point_in_time_verified": false,
+    "receipt": "20260319000368",
     "records_seen": 142,
+    "repair_source": "EXACT_RECEIPT_ARCHIVE",
     "report": "annual",
+    "source_archive": "data/v5_financial_m/filing_refresh/raw/20260319000368_CFS.json.gz",
+    "source_archive_sha256": "04baf02192c272c863ec5b8653186e3665bc3ee40ee336acb28c2111d7e5faaa",
+    "source_receipt_date": "20260319",
     "status": "000",
     "year": 2025
   },
@@ -33252,8 +33259,9 @@
       "profit": 17380836819,
       "revenue": 483850786724
     },
+    "amount_basis": "ANNUAL",
+    "archive_observed_market_date": "20261127",
     "corp_code": "00140168",
-    "fetched_utc": "2026-11-17T10:46:01.742240+00:00",
     "fs_div": "CFS",
     "matched_accounts": {
       "assets": 1,
@@ -33262,8 +33270,14 @@
       "profit": 1,
       "revenue": 1
     },
+    "point_in_time_verified": false,
+    "receipt": "20260413002635",
     "records_seen": 189,
+    "repair_source": "EXACT_RECEIPT_ARCHIVE",
     "report": "annual",
+    "source_archive": "data/v5_financial_m/filing_refresh/raw/20260413002635_CFS.json.gz",
+    "source_archive_sha256": "e3c7c2618486f97eeab454440411789cf94dec31ba53975122ae59b7d312e2ad",
+    "source_receipt_date": "20260413",
     "status": "000",
     "year": 2025
   },
@@ -112796,8 +112810,9 @@
       "profit": 24053262148,
       "revenue": 116437998535
     },
+    "amount_basis": "ANNUAL",
+    "archive_observed_market_date": "20261127",
     "corp_code": "01203376",
-    "fetched_utc": "2026-11-19T03:07:31.337385+00:00",
     "fs_div": "CFS",
     "matched_accounts": {
       "assets": 1,
@@ -112806,8 +112821,14 @@
       "profit": 1,
       "revenue": 1
     },
+    "point_in_time_verified": false,
+    "receipt": "20260310002770",
     "records_seen": 218,
+    "repair_source": "EXACT_RECEIPT_ARCHIVE",
     "report": "annual",
+    "source_archive": "data/v5_financial_m/filing_refresh/raw/20260310002770_CFS.json.gz",
+    "source_archive_sha256": "c19e210561cfb24f2a7cdec50cbdec5612b3d7bbcc2bf888e70bf235b7889d2a",
+    "source_receipt_date": "20260310",
     "status": "000",
     "year": 2025
   },
