@@ -1,19 +1,12 @@
 {
   "current_grade_revalidated": false,
-  "eligible_at_current_marketcap_100bn": 136,
-  "excluded_current_marketcap": [
-    {
-      "code": "148150",
-      "marketcap_krw": 97565035410,
-      "name": "세경하이테크",
-      "reason": "CURRENT_MARKETCAP_BELOW_100BN_KRW"
-    }
-  ],
+  "eligible_at_current_marketcap_100bn": 137,
+  "excluded_current_marketcap": [],
   "final_buy_signals": 0,
   "investment_decisions_authorized": false,
   "matched_candidates": 137,
   "missing_or_ambiguous_candidates": 0,
-  "official_market_date": "20261126",
+  "official_market_date": "20261127",
   "official_per_pbr_verified": false,
   "research_candidates": 137,
   "research_grade_counts_asof_cohort": {
@@ -22,17 +15,17 @@
   },
   "research_market_date": "20261120",
   "source_sha256": {
-    "latest_market": "5d55f2e295b9ff5b75cb6b7e732bec766b78dac8cc822cf5ef428651663aa1a7",
-    "market_summary": "1b1b1e9ac742c7c5684053d5721ff2ecedd116a2e7c8b8cb49edbc7b154cbda6",
+    "latest_market": "5763025d1f7e90aab35b29fb5e995c3ff66fc2e644a9abaaa59ef3c1f525a7d9",
+    "market_summary": "5dcac8087ed291dc3d6d581dd1761fc7d016672c0b869093eb1272bdea0da84a",
     "research_candidates": "3070dac2c988c4b890b8b12415b9e189e70e70131c5f5e2aed3ded73aecf43ee"
   },
   "state": "RESEARCH_ONLY_FULL_JOIN_VERIFIED",
-  "technical_indicators_asof": "20261125",
-  "total_official_market_rows": 2772,
+  "technical_indicators_asof": "20261126",
+  "total_official_market_rows": 2771,
   "unadjusted_price_direction": {
-    "down": 79,
-    "flat": 2,
-    "up": 56
+    "down": 30,
+    "flat": 1,
+    "up": 106
   },
   "version": "KRX_V5_R14_DAILY_OFFICIAL_PRICE_JOIN_V1",
   "warnings": [
