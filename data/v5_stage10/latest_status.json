@@ -1,119 +1,54 @@
 {
   "schema_version": 1,
-  "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "generated_kst": "2026-11-27T18:08:46.933146+09:00",
-  "evaluation_date_kst": "20261127",
-  "expected_market_date": "20261126",
-  "market_date": "20261126",
-  "source_commit": "850be794fb4a4b96577f6574a1ea32c21fdb2596",
-  "run_id": "45971213932",
+  "state": "HOLD_INCOMPLETE_OR_STALE_EVIDENCE",
+  "generated_kst": "2026-11-30T13:32:02.166508+09:00",
+  "evaluation_date_kst": "20261130",
+  "expected_market_date": "20261127",
+  "market_date": "20261127",
+  "source_commit": "8aed091ae591d0b7c87b3f854b927d778eae5a4e",
+  "run_id": "46353835998",
   "runs": {
     "kis": {
-      "id": 45961227183,
+      "id": 46353033642,
+      "status": "completed",
+      "conclusion": "success",
+      "event": "workflow_run",
+      "created_at": "2026-11-30T04:24:13Z",
+      "updated_at": "2026-11-30T04:24:35Z",
+      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46353033642"
+    },
+    "7": {
+      "id": 46073929899,
       "status": "completed",
       "conclusion": "success",
       "event": "workflow_dispatch",
-      "created_at": "2026-11-27T07:50:21Z",
-      "updated_at": "2026-11-27T09:05:05Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/45961227183"
-    },
-    "7": {
-      "id": 45970748862,
-      "status": "completed",
-      "conclusion": "success",
-      "event": "workflow_run",
-      "created_at": "2026-11-27T09:05:08Z",
-      "updated_at": "2026-11-27T09:05:32Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/45970748862"
+      "created_at": "2026-11-27T22:00:44Z",
+      "updated_at": "2026-11-27T22:01:03Z",
+      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46073929899"
     },
     "8": {
-      "id": 45970811670,
+      "id": 46073972269,
       "status": "completed",
       "conclusion": "success",
       "event": "workflow_run",
-      "created_at": "2026-11-27T09:05:34Z",
-      "updated_at": "2026-11-27T09:05:50Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/45970811670"
+      "created_at": "2026-11-27T22:01:06Z",
+      "updated_at": "2026-11-27T22:01:28Z",
+      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46073972269"
     },
     "9": {
-      "id": 45970855575,
+      "id": 46074016937,
       "status": "completed",
       "conclusion": "success",
       "event": "workflow_run",
-      "created_at": "2026-11-27T09:05:53Z",
-      "updated_at": "2026-11-27T09:06:21Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/45970855575"
+      "created_at": "2026-11-27T22:01:30Z",
+      "updated_at": "2026-11-27T22:01:55Z",
+      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46074016937"
     }
   },
-  "blockers": [],
-  "candidates": [
-    {
-      "code": "240550",
-      "name": "동방메디컬",
-      "research_grade": "A",
-      "quality_state": "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY",
-      "valuation_state": "HOLD_SECTOR_OR_RATIO_EVIDENCE",
-      "strategy_state": "HOLD_NO_VERIFIED_FAIR_PRICE",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    },
-    {
-      "code": "241520",
-      "name": "DSC인베스트먼트",
-      "research_grade": "A",
-      "quality_state": "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY",
-      "valuation_state": "HOLD_SECTOR_OR_RATIO_EVIDENCE",
-      "strategy_state": "HOLD_NO_VERIFIED_FAIR_PRICE",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    },
-    {
-      "code": "243070",
-      "name": "휴온스",
-      "research_grade": "B",
-      "quality_state": "REVIEW_GROWTH_OR_HEALTH_RISK",
-      "valuation_state": "HOLD_QUALITY_REVIEW",
-      "strategy_state": "HOLD_QUALITY_REVIEW",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    },
-    {
-      "code": "264660",
-      "name": "씨앤지하이테크",
-      "research_grade": "A",
-      "quality_state": "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY",
-      "valuation_state": "HOLD_SECTOR_OR_RATIO_EVIDENCE",
-      "strategy_state": "HOLD_NO_VERIFIED_FAIR_PRICE",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    },
-    {
-      "code": "267980",
-      "name": "매일유업",
-      "research_grade": "A",
-      "quality_state": "REVIEW_GROWTH_OR_HEALTH_RISK",
-      "valuation_state": "HOLD_QUALITY_REVIEW",
-      "strategy_state": "HOLD_QUALITY_REVIEW",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    },
-    {
-      "code": "298830",
-      "name": "슈어소프트테크",
-      "research_grade": "B",
-      "quality_state": "REVIEW_GROWTH_OR_HEALTH_RISK",
-      "valuation_state": "HOLD_QUALITY_REVIEW",
-      "strategy_state": "HOLD_QUALITY_REVIEW",
-      "verified_fair_price": null,
-      "buy_signal": false,
-      "sell_signal": false
-    }
+  "blockers": [
+    "REPORT_DATE_MISMATCH"
   ],
+  "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
   "final_sell_signals": 0,
@@ -126,50 +61,17 @@
     "No private KIS raw values or decrypted data are published.",
     "Scheduled readers must independently check current date, latest workflow status, and source freshness."
   ],
-  "market_rows": 2772,
+  "market_rows": 2771,
   "kis": {
-    "state": "NO_SAME_DATE_KIS_ARCHIVE"
-  },
-  "grade_counts": {
-    "A": 4,
-    "B": 2
-  },
-  "quality_states": {
-    "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY": 3,
-    "REVIEW_GROWTH_OR_HEALTH_RISK": 3
-  },
-  "valuation_states": {
-    "HOLD_SECTOR_OR_RATIO_EVIDENCE": 3,
-    "HOLD_QUALITY_REVIEW": 3
-  },
-  "strategy_states": {
-    "HOLD_NO_VERIFIED_FAIR_PRICE": 3,
-    "HOLD_QUALITY_REVIEW": 3
-  },
-  "kis_link_state": "WAIT_FOR_SAME_DATE_KRX_AND_FINANCIAL_DATA",
-  "performance": {
-    "ledger_events": 302,
-    "group_counts": {
-      "G": 7,
-      "VG": 5,
-      "V": 13,
-      "R14_B": 226,
-      "R14_A": 51
-    },
-    "matured_horizons": 46,
-    "horizon_counts": {
-      "MATURED": 46,
-      "PENDING_HISTORY": 860
-    },
-    "r14_strategy_path_states": {
-      "PENDING_CALENDAR_HORIZON": 831
-    },
-    "simulated_strategy_stats": {},
-    "simulated_outcomes": {}
-  },
-  "artifact_sha256": {
-    "7": "4efdd2ab0c09afa36bbab3eabb3f797f7561b79480698f102f95e5f66bef843c",
-    "8": "8f169ec28be440db31231f74a8d47ade0a81f53c5f0890dc9b4dbb89eb10e356",
-    "9": "35493119e159d216cce4754d4f13f1fd9d13fc724ec474f341ed3cd34efa83d0"
+    "state": "KIS_BROKER_COLLECTION_COMPLETE",
+    "observation_session": "20261127",
+    "eligible_code_rows": 2676,
+    "successful_quotes": 2676,
+    "sector_rows": 2655,
+    "sector_missing_rows": 21,
+    "sector_groups": 29,
+    "official_krx_per_pbr_verified": false,
+    "ratio_effective_date_verified": false,
+    "sector_date_verified": false
   }
 }
