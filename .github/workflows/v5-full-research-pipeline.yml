@@ -11,7 +11,7 @@ name: KRX v5 Full Market Research Pipeline
     - cron: '50 23 * * 0-4' # 08:50 KST, independent morning evaluation
     - cron: '40 4 * * 1-5' # 13:40 KST, catch delayed inputs before afternoon briefing
   workflow_run:
-    workflows: ['KRX v5 KIS Daily Valuation', 'KRX v5 Full Scope Share Evidence']
+    workflows: ['KRX v5 R14 OpenDART Auto Continue', 'KRX v5 KIS Daily Valuation', 'KRX v5 Full Scope Share Evidence']
     types: [completed]
     branches: [main]
 permissions:
@@ -62,7 +62,7 @@ jobs:
           if b.get('observation_session')!=day or b.get('state')!='KIS_BROKER_COLLECTION_COMPLETE':finish('HOLD_KIS_INCOMPLETE '+day)
           if b.get('encrypted_observation_sha256')!=sha(broker/'observations.aes'):raise ValueError('KIS_ARCHIVE_HASH_MISMATCH')
           paths=[Path('data/summary.json'),Path('data/latest.csv'),base/'metrics/latest_status.json',base/'candidate_regrade/latest_status.json',base/'analysis_link.json',Path(m['csv_path']),Path(q['hold_path']),broker/'status.json',broker/'observations.aes']
-          paths += list(Path('scripts').glob('v5_full_*.py'))+[Path('scripts/v5_evaluation_scope.py'),Path('scripts/v5_valuation_crosscheck.py'),Path('.github/workflows/v5-stage7-sector-valuation.yml'),Path('.github/workflows/v5-full-research-pipeline.yml')]
+          paths += list(Path('scripts').glob('v5_full_*.py'))+[Path('scripts/v5_evaluation_scope.py'),Path('scripts/v5_valuation_crosscheck.py'),Path('.github/workflows/v5-stage7-sector-valuation.yml'),Path('.github/workflows/v5-full-research-pipeline.yml'),Path('scripts/v5_full_safe_publish.sh')]
           paths += [p for p in Path('data/v5_official_shareclass_archive').glob('*.json') if p.stem<=day]
           paths += [Path('data/daily_70d.csv.gz'),Path('data/v5_share_evidence/cache.aes')]
           paths += [p for p in Path('data/v5_official_market_archive').glob('*.csv') if p.stem<=day]
@@ -102,14 +102,15 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import datetime as dt, json, os
+          import datetime as dt, json, os, subprocess
           from pathlib import Path
           s=json.loads(Path('/tmp/v5-full-pipeline/summary.json').read_text())
           if not (s['market_date']==os.environ['EXPECTED_DAY'] and s['state']=='FULL_SCOPE_RESEARCH_ONLY' and s['same_date_complete_kis'] is True and s['investment_decisions_authorized'] is False and s['final_buy_signals']==0 and s['final_ab_count']==0 and s['final_ab_candidates']==[]):raise ValueError('BRIEFING_CONTRACT_MISMATCH')
           # Explicit allowlist: no individual stock data, prices, ratio values, or research performance values.
           keys=('market_date','scope_sha256','market_rows','scope_counts','evaluation_counts','research_grade_counts','final_ab_count','performance_counts','investment_decisions_authorized','final_buy_signals','state','same_date_complete_kis','stage_counts','snapshot_state','financial_api_calls','blockers','review_state','reviewed_screen_count','reviewed_screen_grade_counts','share_evidence')
-          out={k:s[k] for k in keys};out.update(schema_version=1,input_fingerprint=os.environ['INPUT_FINGERPRINT'],run_id=os.environ['GITHUB_RUN_ID'],source_commit=os.environ['GITHUB_SHA'],generated_kst=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat())
+          out={k:s[k] for k in keys};out.update(schema_version=1,input_fingerprint=os.environ['INPUT_FINGERPRINT'],run_id=os.environ['GITHUB_RUN_ID'],source_commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),generated_kst=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat())
           p=Path('data/v5_full_research/latest_status.json');p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(out,ensure_ascii=False,indent=2)+'\n')
+          recovery=Path('/tmp/v5-full-recovery')/p;recovery.parent.mkdir(parents=True,exist_ok=True);recovery.write_bytes(p.read_bytes())
           PY
       - name: Persist encrypted snapshots and aggregate-only status
         if: steps.gate.outputs.ready == 'true'
@@ -122,12 +123,26 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mkdir -p /tmp/v5-full-recovery
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              data/v5_full_research/latest_status.json|data/v5_full_research/snapshots/*.aes|data/v5_full_research/revisions/*.aes) ;;
+              *) echo 'UNEXPECTED_PUBLIC_OUTPUT_PATH'; exit 1 ;;
+            esac
+            if [ -f "$file" ]; then cp --parents "$file" /tmp/v5-full-recovery/; fi
+          done < <(git diff --cached --name-only -z)
+          base=$(git rev-parse HEAD)
           git commit -m 'Persist full-scope research status and encrypted snapshot'
-          # No rebase onto changed market inputs. A concurrent main update must cause a safe push failure.
-          git push origin HEAD:main
+          bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "${{ steps.gate.outputs.day }}"
       - uses: actions/upload-artifact@v4
-        if: steps.gate.outputs.ready == 'true'
+        if: ${{ always() && steps.gate.outputs.ready == 'true' }}
         with:
           name: krx-v5-full-market-summary
-          path: data/v5_full_research/latest_status.json
-          if-no-files-found: error
+          path: /tmp/v5-full-recovery/data/v5_full_research/latest_status.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() && steps.gate.outputs.ready == 'true' }}
+        with:
+          name: krx-v5-full-market-encrypted-recovery
+          path: /tmp/v5-full-recovery/
+          if-no-files-found: warn
