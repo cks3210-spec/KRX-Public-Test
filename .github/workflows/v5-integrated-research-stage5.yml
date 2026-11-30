@@ -115,9 +115,9 @@ jobs:
           
           def broker_snapshot(day):
               p=KIS/day/'observations.json'
-              if not p.is_file():return None,{}
-              s=read(p);require(s.get('observation_session')==day and s.get('source')=='KIS_OPEN_API_INQUIRE_PRICE' and s.get('state') in ('KIS_BROKER_COLLECTION_COMPLETE','KIS_BROKER_PARTIAL_CHECKPOINT') and s.get('official_krx_per_pbr_verified') is False and s.get('ratio_effective_date_verified') is False,'KIS_SOURCE_INVALID')
-              rows=s.get('observations');require(isinstance(rows,dict) and len(rows)==s['successful_quotes'],'KIS_COUNT_MISMATCH');return p,rows
+              # Legacy public output cannot consume unencrypted KIS observations.
+              require(not p.is_file(),'LEGACY_PLAINTEXT_KIS_PUBLICATION_BLOCKED')
+              return None,{}
           
           def evaluate(r,b,day,engine):
               c=r['code']; close=num(r['close_krw']);grade=r['grade_research_only']
@@ -204,11 +204,10 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git fetch origin main
-          git diff --quiet HEAD origin/main -- data/latest.csv data/summary.json data/v5_official_market_archive data/v5_financial_m/filing_refresh/candidate_regrade data/v5_kis_valuation/sessions scripts/krx_v5_r14_grade_engine.py v5_reports/v5_integrated_research || { echo 'Upstream inputs changed during execution; no publication.'; exit 1; }
+          base=$(git rev-parse HEAD)
+          day=$(python -c 'import json; print(json.load(open("data/summary.json"))["latest_trading_date"])')
           git commit -m 'KRX v5: archive integrated research and forward observations'
-          git rebase origin/main
-          git push origin HEAD:main
+          bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "$day" legacy-stage5
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (github.event_name == 'workflow_dispatch' || steps.upstream.outputs.ready == 'true') }}
         with:
