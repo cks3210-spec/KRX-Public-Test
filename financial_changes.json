@@ -190,5 +190,53 @@
     "new": 320144625510,
     "detected_at_utc": "2026-11-30T06:15:32+00:00",
     "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "revenue",
+    "old": 12798242120,
+    "new": 42837394466,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "operating_profit",
+    "old": 8404704674,
+    "new": 32756496532,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "net_income",
+    "old": 88500018,
+    "new": 24200156929,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "assets",
+    "old": 917524341412,
+    "new": 835536569466,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "liabilities",
+    "old": 723859552358,
+    "new": 627842469083,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
+  },
+  {
+    "ISU_CD": "400760",
+    "field": "equity",
+    "old": 193664789054,
+    "new": 207694100383,
+    "detected_at_utc": "2026-11-30T06:21:15+00:00",
+    "reason": "VALUE_CHANGED_UNVERIFIED_CAUSE"
   }
 ]
