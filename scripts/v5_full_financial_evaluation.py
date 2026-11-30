@@ -37,6 +37,17 @@ def receipt_ok(r, day):
     return isinstance(r,str) and bool(re.fullmatch(r'\d{14}',r)) and r[:8] <= day
 
 
+def verify_market_source(current, archive, expected_sha):
+    """Accept exact bytes or a CRLF/LF-only change proven by the official archive.
+    The expected SHA belongs to the original upstream market file, not a new hash.
+    """
+    if file_sha(current)==expected_sha:
+        return False
+    require(archive.is_file() and file_sha(archive)==expected_sha,'MARKET_ARCHIVE_HASH_MISMATCH')
+    require(current.read_bytes().replace(b'\r\n',b'\n')==archive.read_bytes().replace(b'\r\n',b'\n'),'MARKET_HASH_MISMATCH')
+    return True
+
+
 def load_sources(root):
     root = root.resolve(); hashes = {}
     def bound(rel, expected=None):
@@ -53,13 +64,23 @@ def load_sources(root):
     cl=None
     if paths:
         cl=read(bound(paths[-1].relative_to(root)));require(cl['market_date']==paths[-1].stem,'CLASS_DATE_MISMATCH')
-    scope=build_scope(day,market,cl,dict(hashes))
+    scope_hashes=dict(hashes)
     ms=read(bound(BASE+'metrics/latest_status.json'))
     qs=read(bound(BASE+'candidate_regrade/latest_status.json'))
     require(ms['market_date']==qs['market_date']==day and ms['state']=='FINANCIAL_METRICS_PERSISTED' and qs['state']=='CANDIDATE_RESEARCH_REGRADE_PERSISTED','UPSTREAM_DATE_OR_STATE_MISMATCH')
+    expected_market_sha=ms['source_sha256']['data/latest.csv']
+    require(qs['source_sha256']['data/latest.csv']==expected_market_sha,'UPSTREAM_MARKET_HASH_CONFLICT')
     for status in (ms,qs):
         require(status['market_rows']==len(market) and status['investment_decisions_authorized'] is False and status['final_buy_signals']==0,'UPSTREAM_SCOPE_OR_APPROVAL')
-        require(status['source_sha256']['data/latest.csv']==hashes['data/latest.csv'],'MARKET_HASH_MISMATCH')
+    archive_rel='data/v5_official_market_archive/'+day+'.csv'
+    archive=(root/archive_rel).resolve()
+    require(archive.is_relative_to(root),'MARKET_ARCHIVE_OUTSIDE_ROOT')
+    if verify_market_source(mp,archive,expected_market_sha):
+        bound(archive_rel,expected_market_sha)
+        scope_hashes[archive_rel]=expected_market_sha
+        print('MARKET_HASH_VERIFIED_LINE_ENDINGS_ONLY '+day)
+    # Bind both actual current bytes and authenticated archive when used.
+    scope=build_scope(day,market,cl,scope_hashes)
     metrics=csv_rows(bound(ms['csv_path'],ms['csv_sha256']))
     require(qs['source_sha256'][ms['csv_path']]==ms['csv_sha256'],'METRICS_CHAIN_MISMATCH')
     link_path=BASE+'analysis_link.json'
@@ -152,7 +173,29 @@ def evaluate(scope, metrics, link, holds):
     return report
 
 
+def provenance_self_test():
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as tmp:
+        current=Path(tmp)/'latest.csv'; archive=Path(tmp)/'archive.csv'
+        original=b'code,close\r\n000001,100\r\n'
+        normalized=b'code,close\n000001,100\n'
+        archive.write_bytes(original); expected=file_sha(archive)
+        current.write_bytes(original); assert verify_market_source(current,archive,expected) is False
+        current.write_bytes(normalized); assert verify_market_source(current,archive,expected) is True
+        def reject(expected_message):
+            try: verify_market_source(current,archive,expected)
+            except ValueError as exc: assert str(exc)==expected_message
+            else: raise AssertionError('INVALID_MARKET_SOURCE_ACCEPTED')
+        current.write_bytes(b'code,close\n000001,101\n'); reject('MARKET_HASH_MISMATCH')
+        current.write_bytes(b'code,close\n000002,100\n'); reject('MARKET_HASH_MISMATCH')
+        current.write_bytes(b'code,close\n000001,100'); reject('MARKET_HASH_MISMATCH')
+        current.write_bytes(normalized); archive.write_bytes(b'bad'); reject('MARKET_ARCHIVE_HASH_MISMATCH')
+        archive.unlink(); reject('MARKET_ARCHIVE_HASH_MISMATCH')
+    print('MARKET_PROVENANCE_SELF_TEST_PASS 7')
+
+
 def self_test():
+    provenance_self_test()
     day='20261126'; codes=['000001','000002','000003','000004','000005']
     market=[{'ISU_CD':k,'BAS_DD':day,'MKTCAP':'100000000000' if k!='000005' else '1','MARKET':'KOSPI'} for k in codes]
     cl={'market_date':day,'row_count':5,'rows':[{'ISU_SRT_CD':k,'market':'KOSPI','KIND_STKCERT_TP_NM':'보통주','SECUGRP_NM':'주권'} for k in codes]}
