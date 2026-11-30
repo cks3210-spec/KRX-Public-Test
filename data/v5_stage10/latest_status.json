@@ -1,52 +1,15 @@
 {
   "schema_version": 1,
   "state": "HOLD_INCOMPLETE_OR_STALE_EVIDENCE",
-  "generated_kst": "2026-11-30T13:32:02.166508+09:00",
-  "evaluation_date_kst": "20261130",
-  "expected_market_date": "20261127",
+  "generated_kst": "2026-12-01T01:16:02.182086+09:00",
+  "evaluation_date_kst": "20261201",
+  "expected_market_date": "20261130",
   "market_date": "20261127",
-  "source_commit": "8aed091ae591d0b7c87b3f854b927d778eae5a4e",
-  "run_id": "46353835998",
-  "runs": {
-    "kis": {
-      "id": 46353033642,
-      "status": "completed",
-      "conclusion": "success",
-      "event": "workflow_run",
-      "created_at": "2026-11-30T04:24:13Z",
-      "updated_at": "2026-11-30T04:24:35Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46353033642"
-    },
-    "7": {
-      "id": 46073929899,
-      "status": "completed",
-      "conclusion": "success",
-      "event": "workflow_dispatch",
-      "created_at": "2026-11-27T22:00:44Z",
-      "updated_at": "2026-11-27T22:01:03Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46073929899"
-    },
-    "8": {
-      "id": 46073972269,
-      "status": "completed",
-      "conclusion": "success",
-      "event": "workflow_run",
-      "created_at": "2026-11-27T22:01:06Z",
-      "updated_at": "2026-11-27T22:01:28Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46073972269"
-    },
-    "9": {
-      "id": 46074016937,
-      "status": "completed",
-      "conclusion": "success",
-      "event": "workflow_run",
-      "created_at": "2026-11-27T22:01:30Z",
-      "updated_at": "2026-11-27T22:01:55Z",
-      "html_url": "https://github.com/cks3210-spec/KRX-Public-Test/actions/runs/46074016937"
-    }
-  },
+  "source_commit": "a308123e6cb9214a8ca77a86f356345c52255199",
+  "run_id": "46459824946",
+  "runs": {},
   "blockers": [
-    "REPORT_DATE_MISMATCH"
+    "EXPECTED_PREVIOUS_KRX_SESSION_NOT_AVAILABLE"
   ],
   "candidates": [],
   "verified_fair_prices": 0,
@@ -60,18 +23,5 @@
     "Research candidates are not investment grades or trade signals.",
     "No private KIS raw values or decrypted data are published.",
     "Scheduled readers must independently check current date, latest workflow status, and source freshness."
-  ],
-  "market_rows": 2771,
-  "kis": {
-    "state": "KIS_BROKER_COLLECTION_COMPLETE",
-    "observation_session": "20261127",
-    "eligible_code_rows": 2676,
-    "successful_quotes": 2676,
-    "sector_rows": 2655,
-    "sector_missing_rows": 21,
-    "sector_groups": 29,
-    "official_krx_per_pbr_verified": false,
-    "ratio_effective_date_verified": false,
-    "sector_date_verified": false
-  }
+  ]
 }
