@@ -71,7 +71,7 @@ jobs:
           if any(r['status']!='completed' for r in runs): finish('HOLD_R14_RUNNING')
           scope,metrics,link,holds,hashes=load_sources(Path.cwd())
           if scope['market_date']!=day: finish('HOLD_SCOPE_DATE_MISMATCH')
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('ready=true\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'ready=true\nday={day}\n')
           print('SHARE_COLLECTION_GATE_READY '+day)
           PY
       - name: Offline self-tests
@@ -101,12 +101,20 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mkdir -p /tmp/v5-share-recovery
+          cp "$file" /tmp/v5-share-recovery/cache.aes
+          base=$(git rev-parse HEAD)
           git commit -m 'Persist encrypted receipt-bound share evidence'
-          git pull --rebase origin main
-          git push origin HEAD:main
+          bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "${{ steps.gate.outputs.day }}" shares
       - uses: actions/upload-artifact@v4
         if: ${{ always() && (steps.gate.outputs.ready == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'plan')) }}
         with:
           name: krx-v5-full-share-evidence-summary
           path: /tmp/v5-full-shares/share_summary.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() && steps.gate.outputs.ready == 'true' }}
+        with:
+          name: krx-v5-full-share-encrypted-recovery
+          path: /tmp/v5-share-recovery/cache.aes
           if-no-files-found: warn
