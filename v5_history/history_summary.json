@@ -1,13 +1,13 @@
 {
-  "asof_utc": "2026-11-30T22:35:20+00:00",
+  "asof_utc": "2026-12-01T12:02:04+00:00",
   "snapshot_count": 1239,
   "eligible": 1239,
-  "verified_records": 1206,
+  "verified_records": 1208,
   "attempted_this_run": 45,
   "errors_this_run": 3,
-  "remaining": 942,
-  "ttm_net_income_available": 1201,
-  "roe_diagnostic_available": 1196,
-  "cfo_ttm_available": 1202,
+  "remaining": 900,
+  "ttm_net_income_available": 1203,
+  "roe_diagnostic_available": 1198,
+  "cfo_ttm_available": 1204,
   "note": "Diagnostics only. Failures retry on subsequent runs; no v4/GC or scoring changes."
 }
