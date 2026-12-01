@@ -1,6 +1,6 @@
 {
   "market_date": "20261130",
-  "scope_sha256": "46f10a2df55278dd098ba07714d8a1b97cedebf2b736762927b627b1e4552149",
+  "scope_sha256": "342a88c58c3ee6c31bbf343bd78c7dfa0f15d23664fb45180ecc09b0a7c96a50",
   "market_rows": 2772,
   "scope_counts": {
     "EVALUATE_COMMON_STOCK_RESEARCH_ONLY": 1231,
@@ -80,7 +80,7 @@
     },
     "reviewed_screen_grade_counts": {}
   },
-  "snapshot_state": "NEW_SNAPSHOT_ENCRYPTED",
+  "snapshot_state": "FIRST_SNAPSHOT_PRESERVED_CURRENT_DIFFERS",
   "financial_api_calls": 0,
   "blockers": [
     "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
@@ -107,8 +107,8 @@
     "financial_api_calls": 0
   },
   "schema_version": 1,
-  "input_fingerprint": "7dd9f406730e664879766ce682b81a680cab4f9843b353af5a3b2e62aeb249bb",
-  "run_id": "46538012378",
-  "source_commit": "a4a6efb243acfd2cc349760f2758d3207e80e348",
-  "generated_kst": "2026-12-01T08:36:21.925234+09:00"
+  "input_fingerprint": "d44883bc51595c1e6634bc3438dd227050618f70426bc1d5fc5a41ae8b068a33",
+  "run_id": "46644538496",
+  "source_commit": "4dd3d8706877ff3dccdd01750d05f11c68060b96",
+  "generated_kst": "2026-12-01T21:17:07.022850+09:00"
 }
