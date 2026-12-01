@@ -1,0 +1,47 @@
+{
+  "api_calls": 0,
+  "cache_records": 5920,
+  "counts": {
+    "IDENTITY_REVIEW": 186,
+    "LATEST_FILING_PENDING": 10,
+    "MISSING_OR_UNVERIFIED_ANNUAL": 26,
+    "OWNER_PAIR_PRESENT": 1863,
+    "PARTIAL_ANNUAL": 686,
+    "annual_owner_roe_pct_available": 1849,
+    "liabilities_to_owner_equity_pct_available": 2022,
+    "liabilities_to_total_equity_pct_available": 17,
+    "operating_margin_pct_available": 792,
+    "operating_profit_yoy_pct_available": 662,
+    "owner_profit_yoy_pct_available": 1234,
+    "revenue_yoy_pct_available": 2448,
+    "ttm_owner_profit_krw_available": 17
+  },
+  "csv_path": "data/v5_financial_m/filing_refresh/metrics/20261201/c39ddd93db360cbb6c819e2447ac64cd945d04a44832be2beb68ba7cff40586d/financial_metrics.csv",
+  "csv_sha256": "bdd119ada7fe98a51e47e9c579e90929cdb5fb80fe7ecc3d0711fc3cd92c3570",
+  "final_buy_signals": 0,
+  "financial_disclosure_asof_verified": false,
+  "investment_decisions_authorized": false,
+  "legacy_ttm_used": false,
+  "market_date": "20261201",
+  "market_rows": 2771,
+  "notes": [
+    "Owner-equity leverage is not total-equity debt ratio. Total-equity debt ratio requires receipt-bound source.",
+    "Legacy values are research-only; missing fields withheld. Only receipt-bound cumulative TTM is used.",
+    "Operating-profit legacy comparison requires matching revenue and owner-profit pairs."
+  ],
+  "official_per_pbr_verified": false,
+  "source_sha256": {
+    "data/latest.csv": "13083e7e68cba3e9de44a0abd36611bd698ab1a3b4a67b7ebe727687f8245314",
+    "data/summary.json": "bb794cf5ae88975e4933e0f35cf6183397f0a7f7ac4a2414517e0c161ac64077",
+    "data/v5_financial_m/corp_map.json": "22840d53a466c66e1f2e978ee4698b3e941f2d913632ff81bc562b902221c22d",
+    "data/v5_financial_m/dart_financial_cache.json": "12c9ad5ba72cabca9f076a5ba5ff9b34a38bfdb850d35b78e08d310053c3551e",
+    "data/v5_financial_m/filing_refresh/analysis_link.json": "ff664c34cfd646da8cbcc2edec73d7b33d75e87f5c95d4549342e50795546c84",
+    "data/v5_financial_m/filing_refresh/state.json": "f338f777b2fae879dda1300d0ed79b593c6f1c7d320b1f411b3afc5e69c81c9f",
+    "data/v5_financial_m/status.json": "871bc91f63aa4dc44c95cda39802d55dec9e5ca84d37fe8ed4378e6a6bfc64c6",
+    "data/v5_investment_r14_fundamental/dart_annual_comparatives.json": "7777732f5f182691f40623563daa0ce676de6735511d506f0243d85d03af65bf",
+    "scripts/krx_v5_r14_dart_incremental_m.py": "96fdc4e3f86627e05e1e3245f7b01860f278544dd23d9bf79269a8a0db199f97",
+    "scripts/krx_v5_r14_financial_pipeline_n.py": "1d7676710c61afc4a2e4b26c70a7691aaf5f751df9481099fe7f424d6dc74c50",
+    "scripts/krx_v5_r14_fundamental_growth_no_cross_20261117_c.py": "e149076fa3eb8c9d3306a723d6a1e1fc5f37982d8d72e4bff5d8e24c8eb3baca"
+  },
+  "state": "FINANCIAL_METRICS_PERSISTED"
+}
