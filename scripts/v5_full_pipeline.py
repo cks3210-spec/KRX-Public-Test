@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from v5_evaluation_scope import require, file_sha, validate_stage, index, valid_day, digest
 from v5_full_financial_evaluation import load_sources, evaluate, csv_rows
 from v5_full_kis_evaluation import reader, link as link_kis
-from v5_full_share_evidence import plan_scope, load_cache, reusable, CACHE_REL
+from v5_full_share_evidence import plan_scope, load_cache, reusable, cooldown, CACHE_REL
 from v5_full_sector_valuation import reviewed_bundle, evaluate_sector, numeric_sensitivity
 from v5_full_ratio_evidence import diagnose
 from v5_full_decision import decide, load_reviews
@@ -52,9 +52,47 @@ def share_coverage(scope,metrics,links,holds,entries):
     for row in report['rows']:
         ids=row['task_ids']; n=sum(reusable(entries.get(t),tasks[t]) for t in ids)
         if ids and n==len(ids):complete+=1
-        counts.update({'planned_tasks':len(ids),'cached_tasks':n,'pending_tasks':len(ids)-n})
+        counts.update({'planned_tasks':len(ids),'cached_tasks':n,'pending_tasks':len(ids)-n,
+                       'cached_positive_evidence_tasks':sum(reusable(entries.get(t),tasks[t]) and entries[t]['result']['state']!='HOLD_NO_WEIGHTED_ROWS' for t in ids),
+                       'cached_no_weighted_rows_tasks':sum(reusable(entries.get(t),tasks[t]) and entries[t]['result']['state']=='HOLD_NO_WEIGHTED_ROWS' for t in ids),
+                       'retry_cooldown_tasks':sum(cooldown(entries.get(t),tasks[t],scope['market_date']) and not reusable(entries.get(t),tasks[t]) for t in ids)})
     return {**dict(counts),'stocks_all_planned_tasks_cached':complete,'plan_states':report['counts'],
             'share_counts_independently_verified':False,'financial_api_calls':0}
+
+
+def krx_close_ratio_research(scope, market, archive):
+    """Hypothetical ratios at KRX close, NOT provider-reported or verified ratios.
+    No input to reviewed screen, grades, valuation or trading decisions.
+    """
+    from decimal import Decimal as D
+    from v5_evaluation_scope import validate_scope
+    universe=validate_scope(scope); day=scope['market_date']; m=index(market,'ISU_CD')
+    require(set(m)==set(universe) and all(r['BAS_DD']==day for r in market),'NORMALIZED_MARKET_SCOPE')
+    obs=archive.get('observations',{}) if archive else {}; rows=[]
+    if archive:require(archive['observation_session']==day,'NORMALIZED_ARCHIVE_DATE')
+    for code,u in sorted(universe.items()):
+        r={'code':code,'market_date':day,'state':u['scope_state'],'official_ratios_verified':False,'investment_authorized':False,'buy_signal':False};rows.append(r)
+        if u['scope_state']!='EVALUATE_COMMON_STOCK_RESEARCH_ONLY':continue
+        r['state']='HOLD_KIS_IDENTIFIER_UNSUPPORTED' if not u['numeric_provider_code'] else 'HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED'
+        if not u['numeric_provider_code'] or not archive or archive['state']!='KIS_BROKER_COLLECTION_COMPLETE':continue
+        q=obs.get(code,{})
+        try:
+            t=dt.datetime.fromisoformat(q['observed_at_kst']); valid=t.utcoffset()==dt.timedelta(hours=9) and t.strftime('%Y%m%d')==day
+        except (ValueError,TypeError,KeyError):valid=False
+        r['state']='HOLD_OBSERVATION_DATE_OR_MISSING'
+        if not valid:continue
+        close=positive(m[code].get('TDD_CLSPRC')); price=positive(q.get('observed_price'))
+        pe,pb,eps,bps=[positive(q.get(k)) for k in ('per','pbr','eps','bps')]
+        r['state']='HOLD_NONPOSITIVE_OR_MISSING_INPUT'
+        if None in (close,price,pe,pb,eps,bps):continue
+        r['state']='HOLD_BROKER_ARITHMETIC_MISMATCH'
+        if abs(pe*eps/price-1)>D('.05') or abs(pb*bps/price-1)>D('.05'):continue
+        r.update(state='KRX_CLOSE_RATIO_HYPOTHESIS_ONLY',price_matches_krx=price==close,
+                 calculated_per_at_krx_close=str(close/eps),calculated_pbr_at_krx_close=str(close/bps))
+    out={'market_date':day,'scope_sha256':scope['scope_sha256'],'rows':rows,'investment_decisions_authorized':False,'final_buy_signals':0}
+    out['counts']=validate_stage(scope,out)
+    out['mismatched_price_hypotheses']=sum(r['state']=='KRX_CLOSE_RATIO_HYPOTHESIS_ONLY' and not r['price_matches_krx'] for r in rows)
+    return out
 
 
 def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_state,entries,source_hashes=None,reviews=None,available_date=None):
@@ -68,6 +106,8 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     grade=evaluate_grade(scope,financial,sector,market,metrics,links)
     decision=decide(scope,financial,kis,ratio,grade,sensitivity,market,links,metrics,holds,archive,entries,reviews or {},model)
     snapshot=make_snapshot(scope,financial,kis,sector,grade)
+    normalized=krx_close_ratio_research(scope,market,archive)
+    normalized_rows=index(normalized['rows'],'code')
     snapshot['available_date_kst']=available_date or scope['market_date']
     require(valid_day(snapshot['available_date_kst'])>=scope['market_date'],'INVALID_AVAILABILITY_DATE')
     decisions=index(decision['rows'],'code')
@@ -75,13 +115,16 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     sens=index(sensitivity['rows'],'code')
     for row in snapshot['rows']:
         row['reviewed_screen']=decisions[row['code']]
+        # Only encrypted snapshot; never used by decision paths.
+        row['krx_close_ratio_research']=normalized_rows[row['code']]
         v=sens[row['code']]
         row['valuation_sensitivity']={k:v[k] for k in ('state','peer_count','hypothesis','conditional_range_krw') if k in v}
     snapshot['upstream_sha256']['valuation_sensitivity']=digest(sensitivity)
+    snapshot['upstream_sha256']['krx_close_ratio_research']=digest(normalized)
     snapshot['upstream_sha256']['reviewed_screen']=digest(decision)
     snapshot['snapshot_sha256']=digest({k:v for k,v in snapshot.items() if k!='snapshot_sha256'})
     validate_snapshot(snapshot)
-    return snapshot,share,{'financial':financial['counts'],'kis':kis['counts'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts']}
+    return snapshot,share,{'financial':financial['counts'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts']}
 
 
 def sessions_between(start,end):
@@ -188,6 +231,16 @@ def self_test(root):
     assert len(validate_snapshot(snap))==10
     assert share['planned_tasks']==36 and share['pending_tasks']==36
     assert counts['kis']['KIS_PROVISIONAL_LINK_RESEARCH_ONLY']==9
+    from copy import deepcopy
+    ar=deepcopy(archive);ar['observations'][codes[0]]={**q,'observed_price':'1100','per':'11','pbr':'1.1'}
+    h=krx_close_ratio_research(scope,market,ar);r=index(h['rows'],'code')[codes[0]]
+    assert r['state']=='KRX_CLOSE_RATIO_HYPOTHESIS_ONLY' and r['calculated_per_at_krx_close']=='10' and r['price_matches_krx'] is False
+    assert h['mismatched_price_hypotheses']==1 and not r['official_ratios_verified'] and not r['buy_signal']
+    _,_,c2=run_stages(scope,metrics,links,[],market,model,ar,[],'MISSING',{})
+    assert c2['kis']['HOLD_CLOSE_MISMATCH']==1 and c2['reviewed_screen_grade_counts']=={}
+    ar['observations'][codes[0]]['per']='99';assert index(krx_close_ratio_research(scope,market,ar)['rows'],'code')[codes[0]]['state']=='HOLD_BROKER_ARITHMETIC_MISMATCH'
+    ar['state']='KIS_BROKER_PARTIAL_CHECKPOINT';assert krx_close_ratio_research(scope,market,ar)['counts']['HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED']==9
+    print('KRX_CLOSE_RESEARCH_SELF_TEST_PASS 5')
     assert counts['ratio_evidence']['HOLD_SHARE_OR_POSITIVE_FINANCIAL_INPUT_MISSING']==9
     assert counts['sector']['HOLD_SECTOR_OR_RATIO_EVIDENCE']==9
     assert all(r['final_grade'] is None for r in snap['rows'])
