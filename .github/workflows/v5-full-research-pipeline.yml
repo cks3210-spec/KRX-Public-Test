@@ -24,6 +24,7 @@ jobs:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     permissions:
       contents: write
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -38,10 +39,12 @@ jobs:
       - name: Check expected previous trading session and unchanged inputs
         id: gate
         if: ${{ github.event_name == 'workflow_run' || github.event_name == 'schedule' || inputs.mode == 'evaluate' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python - <<'PY'
-          import datetime as dt, hashlib, json, os
+          import datetime as dt, hashlib, json, os, subprocess, time
           from pathlib import Path
           import exchange_calendars as xc
           today=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
@@ -56,15 +59,51 @@ jobs:
           base=Path('data/v5_financial_m/filing_refresh')
           s=read(Path('data/summary.json'));m=read(base/'metrics/latest_status.json');q=read(base/'candidate_regrade/latest_status.json')
           if not (s['latest_trading_date']==m['market_date']==q['market_date']==day):finish('HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY '+day)
+          marker=Path('data/v5_share_evidence/attempts')/(day+'.json')
+          def refresh():
+              subprocess.run(['git','fetch','--no-tags','origin','main'],check=True,stdout=subprocess.DEVNULL)
+              if subprocess.run(['git','diff','--quiet','HEAD','FETCH_HEAD','--','scripts','.github/workflows']).returncode!=0:finish('HOLD_PROGRAM_CHANGED_DURING_WAIT '+day)
+              subprocess.run(['git','reset','--hard','FETCH_HEAD'],check=True,stdout=subprocess.DEVNULL)
+          def share_state():
+              if not marker.is_file():return 'MISSING'
+              z=read(marker)
+              if z.get('market_date')!=day:raise ValueError('SHARE_MARKER_DATE_MISMATCH')
+              return z.get('state','UNKNOWN')
+          def shares_active():
+              raw=subprocess.check_output(['gh','api','repos/cks3210-spec/KRX-Public-Test/actions/workflows/v5-full-share-evidence.yml/runs?branch=main&per_page=20'],text=True,stderr=subprocess.DEVNULL,timeout=20)
+              return any(r['status']!='completed' for r in json.loads(raw)['workflow_runs'])
+          terminal={'ATTEMPT_FINISHED','ATTEMPT_FAILED_OR_INCOMPLETE'}
+          # Direct R14 fan-out can start before shares. Keep the morning trigger because
+          # chained workflow_run depth is limited. Fetch fresh inputs before computing.
+          until=time.monotonic()+360
+          while share_state() not in terminal:
+              try:active=shares_active()
+              except Exception:finish('HOLD_SHARE_RUN_STATE_UNAVAILABLE '+day)
+              if time.monotonic()>=until:
+                  if active:finish('HOLD_SHARE_COLLECTION_RUNNING '+day)
+                  print('SHARE_EVIDENCE_NOT_FINISHED_RESEARCH_ONLY '+day);break
+              if not active and os.environ.get('GITHUB_EVENT_NAME')=='workflow_dispatch':break
+              time.sleep(20);refresh()
+          refresh()
+          if share_state() not in terminal:
+              try:
+                  if shares_active():finish('HOLD_SHARE_COLLECTION_RUNNING '+day)
+              except Exception:finish('HOLD_SHARE_RUN_STATE_UNAVAILABLE '+day)
+          s=read(Path('data/summary.json'));m=read(base/'metrics/latest_status.json');q=read(base/'candidate_regrade/latest_status.json')
+          if not (s['latest_trading_date']==m['market_date']==q['market_date']==day):finish('HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY '+day)
           broker=Path('data/v5_kis_valuation/sessions')/day
-          if not (broker/'observations.aes').is_file() or not (broker/'status.json').is_file():finish('HOLD_SAME_DATE_KIS_MISSING '+day)
-          b=read(broker/'status.json')
-          if b.get('observation_session')!=day or b.get('state')!='KIS_BROKER_COLLECTION_COMPLETE':finish('HOLD_KIS_INCOMPLETE '+day)
-          if b.get('encrypted_observation_sha256')!=sha(broker/'observations.aes'):raise ValueError('KIS_ARCHIVE_HASH_MISMATCH')
+          has_archive=(broker/'observations.aes').is_file();has_status=(broker/'status.json').is_file()
+          if has_archive!=has_status:raise ValueError('KIS_ARCHIVE_PAIR_INCOMPLETE')
+          if has_archive:
+              b=read(broker/'status.json')
+              if b.get('observation_session')!=day or b.get('state') not in ('KIS_BROKER_COLLECTION_COMPLETE','KIS_BROKER_PARTIAL_CHECKPOINT'):raise ValueError('KIS_ARCHIVE_STATE_INVALID')
+              if b.get('encrypted_observation_sha256')!=sha(broker/'observations.aes'):raise ValueError('KIS_ARCHIVE_HASH_MISMATCH')
+              if b['state']!='KIS_BROKER_COLLECTION_COMPLETE':print('KIS_PARTIAL_RESEARCH_ONLY '+day)
+          else:print('KIS_MISSING_RESEARCH_ONLY '+day)
           paths=[Path('data/summary.json'),Path('data/latest.csv'),base/'metrics/latest_status.json',base/'candidate_regrade/latest_status.json',base/'analysis_link.json',Path(m['csv_path']),Path(q['hold_path']),broker/'status.json',broker/'observations.aes']
           paths += list(Path('scripts').glob('v5_full_*.py'))+[Path('scripts/v5_evaluation_scope.py'),Path('scripts/v5_valuation_crosscheck.py'),Path('.github/workflows/v5-stage7-sector-valuation.yml'),Path('.github/workflows/v5-full-research-pipeline.yml'),Path('scripts/v5_full_safe_publish.sh')]
           paths += [p for p in Path('data/v5_official_shareclass_archive').glob('*.json') if p.stem<=day]
-          paths += [Path('data/daily_70d.csv.gz'),Path('data/v5_share_evidence/cache.aes')]
+          paths += [Path('data/daily_70d.csv.gz'),Path('data/v5_share_evidence/cache.aes'),marker]
           paths += [p for p in Path('data/v5_official_market_archive').glob('*.csv') if p.stem<=day]
           paths += [p for p in Path('data/v5_stage7_reviewed',day).rglob('*') if p.is_file()]
           paths += [Path('data/v5_full_research/reviews')/(day+'.aes')]
@@ -105,7 +144,10 @@ jobs:
           import datetime as dt, json, os, subprocess
           from pathlib import Path
           s=json.loads(Path('/tmp/v5-full-pipeline/summary.json').read_text())
-          if not (s['market_date']==os.environ['EXPECTED_DAY'] and s['state']=='FULL_SCOPE_RESEARCH_ONLY' and s['same_date_complete_kis'] is True and s['investment_decisions_authorized'] is False and s['final_buy_signals']==0 and s['final_ab_count']==0 and s['final_ab_candidates']==[]):raise ValueError('BRIEFING_CONTRACT_MISMATCH')
+          if not (s['market_date']==os.environ['EXPECTED_DAY'] and s['state']=='FULL_SCOPE_RESEARCH_ONLY' and type(s['same_date_complete_kis']) is bool and s['investment_decisions_authorized'] is False and s['final_buy_signals']==0 and s['final_ab_count']==0 and s['final_ab_candidates']==[]):raise ValueError('BRIEFING_CONTRACT_MISMATCH')
+          if not s['same_date_complete_kis']:
+              if s['reviewed_screen_count']!=0 or s['reviewed_screen_grade_counts'] or s['snapshot_state'] not in ('HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED','EXISTING_SNAPSHOT_REUSED','FIRST_SNAPSHOT_PRESERVED_CURRENT_DIFFERS'):raise ValueError('INCOMPLETE_KIS_PROMOTION_FORBIDDEN')
+              s['blockers'].append('Same-date KIS archive missing or partial; financial research only; no new investment snapshot')
           # Explicit allowlist: no individual stock data, prices, ratio values, or research performance values.
           keys=('market_date','scope_sha256','market_rows','scope_counts','evaluation_counts','research_grade_counts','final_ab_count','performance_counts','investment_decisions_authorized','final_buy_signals','state','same_date_complete_kis','stage_counts','snapshot_state','financial_api_calls','blockers','review_state','reviewed_screen_count','reviewed_screen_grade_counts','share_evidence')
           out={k:s[k] for k in keys};out.update(schema_version=1,input_fingerprint=os.environ['INPUT_FINGERPRINT'],run_id=os.environ['GITHUB_RUN_ID'],source_commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),generated_kst=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat())
