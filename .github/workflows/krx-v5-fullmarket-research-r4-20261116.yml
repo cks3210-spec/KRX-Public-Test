@@ -1,8 +1,8 @@
 name: KRX v5 Full Market Financial Research R4
-on:
-  workflow_dispatch:
+'on':
+  workflow_dispatch: {}
   schedule:
-    - cron: '15 0 * * 1-5' # 09:15 KST; follows Stage60 R3 08:30 collection
+    - cron: '15 0 * * 1-5'
 permissions:
   contents: write
 concurrency:
@@ -10,46 +10,64 @@ concurrency:
   cancel-in-progress: false
 jobs:
   research:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && ((github.event_name != 'workflow_run' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-          persist-credentials: true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install exchange calendar
-        run: python -m pip install 'exchange_calendars>=4.5,<5' pandas
-      - name: Incremental DART financials and full-market provisional evaluation
-        id: research
-        continue-on-error: true
+      - name: Install calendar
+        run: python -m pip install 'exchange-calendars>=4.5,<5' pandas
+      - name: Gate legacy research on actual data readiness
+        id: gate
+        run: |
+          python - <<'PYTHON'
+          import datetime as dt, json, os
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          import exchange_calendars as xc
+          def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
+          now=dt.datetime.now(ZoneInfo('Asia/Seoul'));today=now.date()
+          cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
+          if not cal.is_session(str(today)) or not dt.time(8,30)<=now.time()<dt.time(18):print('SKIP_OUTSIDE_RESEARCH_WINDOW');raise SystemExit(0)
+          day=cal.previous_session(str(today)).strftime('%Y%m%d')
+          if read(Path('data/summary.json'))['latest_trading_date']!=day:print('HOLD_MARKET_NOT_READY');raise SystemExit(0)
+          target=Path('data/v5_fullmarket_r4/status.json')
+          if target.is_file():
+              x=read(target)
+              if x.get('state')=='RESEARCH_OUTPUT_BUILT_NOT_FINAL' and x.get('target_market_date')==day:print('SKIP_ALREADY_COMPLETED');raise SystemExit(0)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready=true\nday='+day+'\n')
+          PYTHON
+      - name: Run preserved legacy research
+        if: steps.gate.outputs.ready == 'true'
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           DART_MAX_REQUESTS: '120'
+        id: research
+        continue-on-error: true
         run: python scripts/krx_v5_fullmarket_research_r4_20261116.py
-      - name: Persist independent financial cache and research evidence
-        if: always()
+      - name: Persist legacy evidence safely
+        if: ${{ always() && steps.gate.outputs.ready == 'true' }}
         run: |
-          if [ -d data/v5_fullmarket_r4 ]; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add data/v5_fullmarket_r4/
-            if ! git diff --cached --quiet; then
-              git commit -m 'v5: preserve incremental full-market research evidence'
-              git pull --rebase origin main
-              git push origin HEAD:main
-            fi
-          fi
-      - name: Upload research diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          git add -- data/v5_fullmarket_r4/
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          base=$(git rev-parse HEAD)
+          git commit -m 'Preserve R4 legacy research evidence'
+          bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "${{ steps.gate.outputs.day }}" legacy-r4
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.gate.outputs.ready == 'true' }}
         with:
           name: krx-v5-fullmarket-research-r4
           path: data/v5_fullmarket_r4/
           retention-days: 90
           if-no-files-found: warn
-      - name: Report collection failure
+      - name: Report actual research failure
         if: steps.research.outcome == 'failure'
         run: exit 1
