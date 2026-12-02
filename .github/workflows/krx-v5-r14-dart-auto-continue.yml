@@ -190,26 +190,19 @@ jobs:
               return {(y-1,'annual')} | ({(y,period),(y-1,period)} if period else set())
           
           def candidate_queue(engine,market_rows,annual_rows,cache,mapping,frozen,excluded):
-              # The legacy engine may use unverified TTM. Its A/B output is a retrieval lead only.
-              markets,day=engine.market_index(market_rows)
-              queue=[];seen=set()
-              for fin in annual_rows:
-                  code=engine.normalize_code(fin.get('code'))
-                  if not code: continue
-                  if code in seen: raise ValueError('DUPLICATE_ANNUAL_INDEX_CODE')
-                  seen.add(code)
-                  if code in frozen or code in excluded or code not in markets: continue
-                  corp=mapping.get(code,'')
-                  if not re.fullmatch(r'\d{8}',str(corp)): continue
-                  year=str(fin.get('year',''))
-                  if year!=str(int(day[:4])-1): continue
-                  record=cache.get(f'{code}:{year}:annual',{})
-                  if not isinstance(record,dict) or record.get('corp_code')!=corp: continue
-                  market=dict(markets[code]);market.update(engine.balance_sheet_from_cache(cache,code,year))
-                  result,_=engine.grade(fin,market)
-                  if result: queue.append({'code':code,'corp_code':corp,'score':result['score']})
-              return sorted(queue,key=lambda x:(-x['score'],x['code']))
-          
+              # Retrieval coverage only: all eligible common stocks; no grade filtering.
+              # Keep explicit correction exclusions and require a valid corporate identifier.
+              from sys import path
+              path.insert(0,str(ROOT/'scripts'))
+              from v5_evaluation_scope import build_scope, evaluation_codes
+              day=read(ROOT/'data/summary.json')['latest_trading_date']
+              paths=sorted(p for p in (ROOT/'data/v5_official_shareclass_archive').glob('*.json') if re.fullmatch(r'20\d{6}',p.stem) and p.stem<=day)
+              if not paths:return []
+              cl=read(paths[-1])
+              if cl['market_date']!=paths[-1].stem:raise ValueError('CLASS_ARCHIVE_DATE_MISMATCH')
+              scope=build_scope(day,market_rows,cl)
+              return [{'code':code,'corp_code':mapping[code]} for code in sorted(evaluation_codes(scope)) if code not in excluded and re.fullmatch(r'\d{6}',code) and re.fullmatch(r'\d{8}',str(mapping.get(code,'')))]
+
           def candidate_latest(state,code,corp,day):
               latest={}
               for receipt,e in state['receipts'].items():
@@ -236,7 +229,10 @@ jobs:
               attempts=state.setdefault('candidate_list_attempts',{})
               if not isinstance(attempts,dict):raise ValueError('INVALID_CANDIDATE_SCAN_STATE')
               queried=0;new=0
-              for c in queue:
+              def key_for(c):return c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
+              # Rotate through the complete scope instead of repeatedly querying early codes.
+              ordered=sorted(queue,key=lambda c:(attempts.get(key_for(c),{}).get('checked_market_date',''),c['code']))
+              for c in ordered:
                   if queried>=3 or api.calls>=MAX_CALLS-4:break
                   latest=candidate_latest(state,c['code'],c['corp_code'],day)
                   if needed_periods(day)<=set(latest):continue
@@ -318,7 +314,7 @@ jobs:
               state['updated_utc']=now().isoformat();state['last_error']=error
               dump(STATE,state)
               if before!={str(p):sha(p) for p in protected}: raise ValueError('CANONICAL_FINANCIAL_DATA_CHANGED')
-              report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='LEGACY_RESEARCH_LEADS_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),error=error,bootstrap_days=BOOTSTRAP_DAYS)
+              report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='FULL_COMMON_STOCK_SCOPE_RECEIPT_RETRIEVAL_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),error=error,bootstrap_days=BOOTSTRAP_DAYS)
               dump(OUT/'status.json',report);dump(OUT/'state.json',state)
               dump(OUT/'candidate_receipt_review.json',{'market_date':day,'investment_decisions_authorized':False,'leads':[{'code':c['code'],'state':'ARCHIVE_INPUTS_PRESENT_REVIEW_ONLY' if candidate_ready(state,c,day) else 'HOLD_MISSING_RECEIPT_ARCHIVE'} for c in queue]})
               git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
