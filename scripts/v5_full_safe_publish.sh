@@ -6,7 +6,7 @@ result=$2
 day=$3
 mode=${4:-full}
 [[ "$day" =~ ^20[0-9]{6}$ ]] || exit 2
-[[ "$mode" == full || "$mode" == shares || "$mode" == legacy-stage5 ]] || exit 2
+[[ "$mode" == full || "$mode" == shares || "$mode" == legacy-stage5 || "$mode" == kis || "$mode" == stage10 || "$mode" == legacy-r4 || "$mode" == legacy-r5 ]] || exit 2
 [[ "$(git rev-parse "$result^")" == "$base" ]] || { echo 'PUBLISH_BASE_MISMATCH'; exit 2; }
 # Protect input identities, code, and shared output directories. Changes to
 # unrelated reports can be merged; anything affecting evaluation must be rerun.
@@ -15,6 +15,10 @@ case "$mode" in
   full) protected+=(data/daily_70d.csv.gz "data/v5_kis_valuation/sessions/$day" data/v5_share_evidence data/v5_stage7_reviewed data/v5_full_research) ;;
   shares) protected+=(data/v5_share_evidence) ;;
   legacy-stage5) protected+=(v5_reports/v5_integrated_research data/v5_kis_valuation/sessions) ;;
+  kis) protected+=(data/v5_kis_valuation) ;;
+  stage10) protected+=(data/v5_full_research/latest_status.json data/v5_stage10) ;;
+  legacy-r4) protected+=(data/v5_fullmarket_r4) ;;
+  legacy-r5) protected+=(data/v5_fullmarket_r4 data/v5_research_r5) ;;
 esac
 for attempt in 1 2 3; do
   git fetch --no-tags origin main
