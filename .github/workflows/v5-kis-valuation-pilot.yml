@@ -58,7 +58,7 @@ jobs:
           ROOT=Path.cwd(); STORE=ROOT/'data/v5_kis_valuation'; LEDGER=STORE/'token_attempt.json'
           UP=ROOT; FIELDS=('per','pbr','eps','bps')
           BOOT=dt.datetime(2026,11,25,7,41,tzinfo=UTC)
-          MIN_INTERVAL=1.1; MAX_CODES=3500
+          MIN_INTERVAL=1.1; MAX_CODES=3500; MAX_QUOTE_ATTEMPTS=3; MAX_RETRIES_PER_RUN=120; MAX_CONSECUTIVE_FAILED_CODES=3
           class SafeError(Exception): pass
           class NoRedirect(request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl): return None
@@ -94,10 +94,18 @@ jobs:
           def persist(paths,message):
               git('add','--',*[str(p.relative_to(ROOT)) for p in paths]);
               changed=git('diff','--cached','--name-only').splitlines()
-              require(all(p.startswith('data/v5_kis_valuation/') for p in changed),'UNEXPECTED_STAGED_FILES')
+              require(all(re.fullmatch(r'data/v5_kis_valuation/(?:token_attempt\.json|sessions/20\d{6}/(?:status\.json|observations\.aes)|comparison/20\d{6}/[a-f0-9_]+sector_v2\.json)',p) for p in changed),'UNEXPECTED_STAGED_FILES')
               if changed:
+                  base=git('rev-parse','HEAD')
+                  # Preserve only encrypted observations and existing aggregate metadata on push failure.
+                  recovery=Path('/tmp/v5-kis-publish-recovery')
+                  for rel in changed:
+                      src=ROOT/rel; require(src.is_file(),'UNEXPECTED_KIS_OUTPUT')
+                      dest=recovery/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(src.read_bytes())
                   git('commit','-m',message)
-                  git('fetch','origin','main');git('rebase','origin/main');git('push','origin','HEAD:main')
+                  result=git('rev-parse','HEAD');day=dt.datetime.now(KST).strftime('%Y%m%d')
+                  r=subprocess.run(['bash','scripts/v5_full_safe_publish.sh',base,result,day,'kis'])
+                  require(r.returncode==0,'KIS_SAFE_PUBLISH_FAILED')
 
           def archive_key():
               # Existing app secret is never reused as an archive encryption key.
@@ -122,10 +130,56 @@ jobs:
               url=BASE+path+('?' + parse.urlencode(params) if params else '')
               req=request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=headers,method='POST' if body is not None else 'GET')
               try:
-                  with OPENER.open(req,timeout=15) as r: obj=json.loads(r.read(2_000_001))
+                  with OPENER.open(req,timeout=15) as r: raw=r.read(2_000_001)
               except error.HTTPError as e: raise SafeError('HTTP_'+str(e.code)) from None
-              except Exception: raise SafeError('NETWORK_OR_JSON_ERROR') from None
+              except (TimeoutError,OSError,error.URLError): raise SafeError('NETWORK_TRANSPORT_ERROR') from None
+              except Exception: raise SafeError('NETWORK_READ_ERROR') from None
+              try: obj=json.loads(raw)
+              except (ValueError,UnicodeError): raise SafeError('RESPONSE_JSON_ERROR') from None
               require(isinstance(obj,dict),'INVALID_RESPONSE_OBJECT');return obj
+
+          RETRYABLE={'NETWORK_TRANSPORT_ERROR','NETWORK_READ_ERROR','RESPONSE_JSON_ERROR','INVALID_RESPONSE_OBJECT','HTTP_500','HTTP_502','HTTP_503','HTTP_504'}
+          STOP_IMMEDIATELY={'HTTP_401','HTTP_403','HTTP_429','KIS_QUOTE_REJECTED','CODE_MISMATCH'}
+
+          def quote_with_retry(fetch, errors, stats, deadline, sleep=time.sleep, clock=time.monotonic):
+              for attempt in range(MAX_QUOTE_ATTEMPTS):
+                  if clock()>=deadline: return None,'TIME_BUDGET'
+                  if attempt:
+                      if stats['retry_requests']>=MAX_RETRIES_PER_RUN:return None,'RETRY_BUDGET'
+                      stats['retry_requests']+=1
+                      sleep(2**attempt)
+                  sleep(MIN_INTERVAL)
+                  if clock()>=deadline:return None,'TIME_BUDGET'
+                  stats['http_quote_requests']+=1
+                  try:
+                      result=fetch()
+                      if attempt:stats['recovered_codes']+=1
+                      return result,''
+                  except SafeError as exc:
+                      reason=str(exc);errors[reason]+=1
+                      if reason not in RETRYABLE:return None,reason
+              return None,'RETRY_EXHAUSTED'
+
+          def retry_tests():
+              def check(seq):
+                  errors=Counter();stats=Counter();it=iter(seq)
+                  def fetch():
+                      x=next(it)
+                      if isinstance(x,str):raise SafeError(x)
+                      return x
+                  r=quote_with_retry(fetch,errors,stats,100,lambda _:None,lambda:0)
+                  return r,errors,stats
+              ok={'ok':True}
+              assert check([ok])[0]==(ok,'')
+              r,e,s=check(['NETWORK_TRANSPORT_ERROR',ok]);assert r==(ok,'') and s['http_quote_requests']==2 and s['recovered_codes']==1
+              assert check(['RESPONSE_JSON_ERROR','HTTP_503',ok])[2]['retry_requests']==2
+              assert check(['HTTP_500']*3)[0]==(None,'RETRY_EXHAUSTED')
+              for label in STOP_IMMEDIATELY:assert check([label])[2]['http_quote_requests']==1
+              e=Counter();s=Counter(retry_requests=MAX_RETRIES_PER_RUN)
+              def bad():raise SafeError('NETWORK_TRANSPORT_ERROR')
+              assert quote_with_retry(bad,e,s,100,lambda _:None,lambda:0)==(None,'RETRY_BUDGET')
+              assert quote_with_retry(lambda:ok,e,s,0,lambda _:None,lambda:0)==(None,'TIME_BUDGET')
+              print('KIS_QUOTE_RETRY_SELF_TEST_PASS 11')
 
           def inspect(obj,code,ref):
               require(obj.get('rt_cd')=='0' and isinstance(obj.get('output'),dict),'KIS_QUOTE_REJECTED')
@@ -209,7 +263,7 @@ jobs:
               return dt.time(16,45)<=now.astimezone(KST).time()<dt.time(18,0) and now>=session_close
 
           def main():
-              self_test()
+              self_test();retry_tests()
               if '--self-test' in sys.argv:return
               mode=os.environ.get('MODE','audit');now=dt.datetime.now(UTC);local=now.astimezone(KST);day=local.strftime('%Y%m%d')
               require(os.environ.get('GITHUB_REPOSITORY')=='cks3210-spec/KRX-Public-Test','UNEXPECTED_REPOSITORY')
@@ -217,7 +271,10 @@ jobs:
               if not cal.is_session(str(local.date())):print('KIS_SKIP_NON_TRADING_DAY');return
               if mode=='collect' and not collection_window(now,cal.session_close(str(local.date())).to_pydatetime()):
                   print('KIS_SKIP_OUTSIDE_POST_CLOSE_WINDOW');return
-              previous=cal.previous_session(str(local.date())).strftime('%Y%m%d');ref,rows,total=market(day,previous)
+              previous=cal.previous_session(str(local.date())).strftime('%Y%m%d')
+              if mode=='compare' and jsonread(UP/'data/summary.json').get('latest_trading_date') not in (previous,day):
+                  print('KIS_HOLD_PREVIOUS_MARKET_NOT_READY '+previous);return
+              ref,rows,total=market(day,previous)
               candidates,candidate_state=candidate_queue(ref)
               source_commit=git('rev-parse','HEAD')
               git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
@@ -226,9 +283,12 @@ jobs:
                   key_ready=re.fullmatch(r'[0-9a-fA-F]{64}',os.environ.get('KIS_DATA_ARCHIVE_KEY','').strip()) is not None
                   print(json.dumps({'state':'CONFIGURATION_AUDIT_ONLY','market_reference_date':ref,'market_rows':total,'eligible_code_rows':len(rows),'candidate_count':len(candidates),'sector_field':'bstp_kor_isnm','archive_key_configured':key_ready,'api_calls':0}));return
               require(mode in ('collect','compare'),'INVALID_MODE')
-              compare=verify_saved(ref,rows,candidates,candidate_state)
               if mode=='compare':
+                  compare=verify_saved(ref,rows,candidates,candidate_state)
                   print('KIS_COMPARE '+json.dumps({'state':compare,'market_date':ref,'api_calls':0}));return
+              # Prior-session comparison has its own read-only workflow. Its Git write
+              # must not prevent today's time-sensitive collection.
+              compare='DEFERRED_TO_COMPARE_WORKFLOW'
               if not collection_window(dt.datetime.now(UTC),cal.session_close(str(local.date())).to_pydatetime()):print('KIS_SKIP_OUTSIDE_POST_CLOSE_WINDOW');return
               now=dt.datetime.now(UTC);local=now.astimezone(KST)
               out=STORE/'sessions'/day/'observations.aes';legacy=out.with_name('observations.json')
@@ -254,18 +314,22 @@ jobs:
               require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9._~+/-]+={0,2}',token) is not None,'TOKEN_NOT_ISSUED');print('::add-mask::'+token,flush=True)
               ledger.update(attempted_utc=dt.datetime.now(UTC).isoformat(),state='AUTH_SUCCEEDED');write(LEDGER,ledger)
               headers={'Content-Type':'application/json','authorization':'Bearer '+token,'appkey':key,'appsecret':secret,'tr_id':'FHKST01010100','custtype':'P'}
-              observations={};errors=Counter();requests=0;stop='';start=time.monotonic()
+              observations={};errors=Counter();stats=Counter();requests=0;stop='';deadline=time.monotonic()+6600;consecutive=0
               for code in sorted(rows,key=lambda c:(c not in candidates,c)):
-                  if time.monotonic()-start>6600:stop='TIME_BUDGET';break
-                  time.sleep(MIN_INTERVAL);requests+=1
-                  try:
+                  if time.monotonic()>=deadline:stop='TIME_BUDGET';break
+                  requests+=1
+                  def fetch():
                       o=api('/uapi/domestic-stock/v1/quotations/inquire-price',headers,params={'FID_COND_MRKT_DIV_CODE':'J','FID_INPUT_ISCD':code})
-                      observations[code]=inspect(o,code,num(rows[code]['TDD_CLSPRC']) if ref==previous else None)
-                  except SafeError as exc:
-                      reason=str(exc);errors[reason]+=1
-                      if reason in ('HTTP_401','HTTP_403','HTTP_429','HTTP_500','KIS_QUOTE_REJECTED','NETWORK_OR_JSON_ERROR'):stop=reason;break
+                      return inspect(o,code,num(rows[code]['TDD_CLSPRC']) if ref==previous else None)
+                  value,reason=quote_with_retry(fetch,errors,stats,deadline)
+                  if value is not None:
+                      observations[code]=value;consecutive=0;continue
+                  stats['failed_codes']+=1;consecutive+=1
+                  if reason!='RETRY_EXHAUSTED':stop=reason;break
+                  if consecutive>=MAX_CONSECUTIVE_FAILED_CODES:stop='CONSECUTIVE_QUOTE_FAILURES';break
+              if not stop and len(observations)!=len(rows):stop='UNRECOVERED_QUOTE_GAPS'
               sector_counts=Counter(v['sector_name_kis'] for v in observations.values() if v['sector_name_kis'])
-              report={'state':'KIS_BROKER_COLLECTION_COMPLETE' if requests==len(rows) and len(observations)==len(rows) else 'KIS_BROKER_PARTIAL_CHECKPOINT','observation_session':day,'universe_reference_date':ref,'market_rows':total,'eligible_code_rows':len(rows),'unassessed_identifier_rows':total-len(rows),'requested':requests,'successful_quotes':len(observations),'numeric_all_four':sum(all(v[k] is not None for k in FIELDS) for v in observations.values()),'sector_rows':sum(sector_counts.values()),'sector_missing_rows':len(observations)-sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','sector_date_verified':False,'source':'KIS_OPEN_API_INQUIRE_PRICE','public_redistribution_permission_verified':False,'archive_format':'AES_256_GCM_V2','auth_requests':1,'errors':dict(errors),'stop_reason':stop,'previous_comparison':compare,'source_commit':source_commit,'official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
+              report={'state':'KIS_BROKER_COLLECTION_COMPLETE' if requests==len(rows) and len(observations)==len(rows) else 'KIS_BROKER_PARTIAL_CHECKPOINT','observation_session':day,'universe_reference_date':ref,'market_rows':total,'eligible_code_rows':len(rows),'unassessed_identifier_rows':total-len(rows),'requested':requests,'http_quote_requests':stats['http_quote_requests'],'retry_requests':stats['retry_requests'],'recovered_codes':stats['recovered_codes'],'failed_codes':stats['failed_codes'],'successful_quotes':len(observations),'numeric_all_four':sum(all(v[k] is not None for k in FIELDS) for v in observations.values()),'sector_rows':sum(sector_counts.values()),'sector_missing_rows':len(observations)-sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','sector_date_verified':False,'source':'KIS_OPEN_API_INQUIRE_PRICE','public_redistribution_permission_verified':False,'archive_format':'AES_256_GCM_V2','auth_requests':1,'errors':dict(errors),'stop_reason':stop,'previous_comparison':compare,'source_commit':source_commit,'official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
               seal(out,{**report,'observations':observations},akey)
               status=out.with_name('status.json');write(status,{**report,'encrypted_observation_sha256':sha(out)},immutable=True)
               persist([out,status,LEDGER],'KIS: archive encrypted broker valuation and sector observation checkpoint')
@@ -294,3 +358,9 @@ jobs:
           name: krx-v5-kis-close-diagnostic-aggregate
           path: /tmp/v5-kis-close-diagnostic.json
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: krx-v5-kis-encrypted-publish-recovery
+          path: /tmp/v5-kis-publish-recovery/
+          if-no-files-found: ignore
