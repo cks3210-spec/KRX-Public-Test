@@ -12,6 +12,7 @@ ROOT=Path.cwd().resolve()
 BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
+PARSER_VERSION=2
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -42,6 +43,26 @@ def ending(data,corp,rc,year,period):
 
 def tag(x):return x.tag.split('}')[-1].upper() if isinstance(x.tag,str) else ''
 def norm(s):return re.sub(r'\s+','',s).lower()
+def weighted_label(value):
+    n=norm(value)
+    if any(k in n for k in ('희석','증가','감소','dilut')):return False
+    if n in ('weightedaveragenumberofordinarysharesoutstanding','weightedaveragenumberofcommonsharesoutstanding'):return True
+    return '가중평균' in n and ('보통주' in n or '유통주식' in n) and any(k in n for k in ('주식수','주식의수','보통주수'))
+
+
+def strict_xml(raw):
+    # Parse bytes first, then try known encodings without repairing malformed markup.
+    # DefusedXML forbids entities and external references. No network or entity expansion.
+    try:return ET.fromstring(raw)
+    except Exception:pass
+    for enc in ('utf-8-sig','cp949','euc-kr','utf-16'):
+        try:
+            txt=raw.decode(enc)
+            return ET.fromstring(re.sub(r'^\s*<\?xml[^?]*\?>','',txt,count=1))
+        except Exception:continue
+    raise ValueError('XML_PARSE_INCOMPLETE')
+
+
 def weighted_candidates(blob,rc):
     if not zipfile.is_zipfile(io.BytesIO(blob)):
         try:
@@ -54,20 +75,16 @@ def weighted_candidates(blob,rc):
         if not files or len(files)>40 or sum(i.file_size for i in files)>LIMIT:return {'state':'HOLD_DOCUMENT_SIZE'}
         for f in files:
             try:
-                raw=z.read(f)
-                try:root=ET.fromstring(raw)
-                except (LookupError,ET.ParseError):
-                    txt=raw.decode('cp949');root=ET.fromstring(re.sub(r'^\s*<\?xml[^?]*\?>','',txt,count=1))
+                root=strict_xml(z.read(f))
             except Exception:parse_errors+=1;continue
             for idx,row in enumerate(e for e in root.iter() if tag(e)=='TR'):
                 cells=[' '.join(''.join(c.itertext()).split()) for c in row if tag(c) in ('TD','TH','TE','TU')]
                 for col,label in enumerate(cells):
-                    n=norm(label)
-                    if ('가중평균' in n and ('보통주' in n or '유통주식' in n) and '주식수' in n and '희석' not in n and '증가' not in n and '감소' not in n) or n in ('weightedaveragenumberofordinarysharesoutstanding','weightedaveragenumberofcommonsharesoutstanding'):
+                    if weighted_label(label):
                         vals=[{'column':i,'value':number(v)} for i,v in enumerate(cells) if i!=col and number(v) is not None]
                         if vals:candidates.append({'file':Path(f.filename).name,'row_index':idx,'label':label[:180],'numeric_cells':vals,'receipt':rc})
                         if len(candidates)>=100:return {'state':'HOLD_TOO_MANY_WEIGHTED_ROWS'}
-    return {'state':'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'xml_parse_errors':parse_errors,'receipt':rc}
+    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'xml_parse_errors':parse_errors,'receipt':rc,'parser_version':PARSER_VERSION}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -157,7 +174,17 @@ def reusable(entry,task):
     if not isinstance(entry,dict) or entry.get('task')!=task:return False
     result=entry.get('result',{});state=result.get('state')
     # Only successful evidence or completely parsed immutable document without matches is retained.
-    return state=='ENDING_COMMON_SHARE_CANDIDATE' if task['kind']=='ending' else (state in ('WEIGHTED_ROWS_UNREVIEWED','HOLD_NO_WEIGHTED_ROWS') and result.get('xml_parse_errors')==0)
+    if task['kind']=='ending':return state=='ENDING_COMMON_SHARE_CANDIDATE'
+    if result.get('xml_parse_errors')!=0:return False
+    if state=='WEIGHTED_ROWS_UNREVIEWED':return True
+    return state=='HOLD_NO_WEIGHTED_ROWS' and result.get('parser_version')==PARSER_VERSION
+
+
+def cooldown(entry,task,day):
+    if not day or not isinstance(entry,dict) or entry.get('task')!=task:return False
+    until=entry.get('retry_after_market_date','')
+    return isinstance(until,str) and re.fullmatch(r'20\d{6}',until) is not None and day<until
+
 
 
 def collect_task(client,task):
@@ -172,17 +199,23 @@ def collect_task(client,task):
     r['document_sha256']=hashlib.sha256(raw).hexdigest();return r
 
 
-def run_collection(tasks,entries,client,path,key):
-    counts=Counter();changed=0
+def run_collection(tasks,entries,client,path,key,day=None):
+    counts=Counter();changed=metadata=0
     for tid,task in sorted(tasks.items()):
         if reusable(entries.get(tid),task):counts['CACHE_REUSED']+=1;continue
+        if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
-        result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
-        # Save valid immutable evidence immediately. Failed requests never replace a valid entry.
+        before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
+        # Only valid immutable results count as evidence cache updates. A failed/ambiguous
+        # response stores retry metadata only, never substitutes for evidence.
         entry={'task':task,'result':result}
         if reusable(entry,task):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
-    return counts,changed
+        elif day and client.calls>before:
+            retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)
+            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state']},'retry_after_market_date':retry.strftime('%Y%m%d')}
+            metadata+=1;save_cache(path,entries,key)
+    return counts,changed,metadata
 
 
 def self_test():
@@ -211,9 +244,33 @@ def self_test():
         else:raise AssertionError('WRONG_KEY_ACCEPTED')
         class Fake:
             calls=0;limit=0;stop=False;deadline=time.monotonic()+10
-        counts,changed=run_collection({'x':task,'y':{**task,'receipt':'20261114000001'}},{'x':entry},Fake(),p,key)
-        assert counts=={'CACHE_REUSED':1,'PENDING_BUDGET_OR_STOP':1} and changed==0
+        counts,changed,metadata=run_collection({'x':task,'y':{**task,'receipt':'20261114000001'}},{'x':entry},Fake(),p,key)
+        assert counts=={'CACHE_REUSED':1,'PENDING_BUDGET_OR_STOP':1} and changed==metadata==0
     print('FULL_SHARE_SELF_TEST_PASS 10')
+    def doc(xml,enc='utf-8'):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:z.writestr('fixture.xml',xml.encode(enc))
+        return buf.getvalue()
+    rc='20261113000001'; xml='<DOC><TR><TD>가중평균 유통보통주식의 수</TD><TD>1,000</TD></TR></DOC>'
+    r=weighted_candidates(doc(xml),rc);assert r['state']=='WEIGHTED_ROWS_UNREVIEWED' and r['rows'][0]['numeric_cells'][0]['value']==1000
+    assert weighted_candidates(doc(xml,'cp949'),rc)['state']=='WEIGHTED_ROWS_UNREVIEWED'
+    assert weighted_candidates(doc('<DOC>'),rc)['state']=='HOLD_XML_PARSE_INCOMPLETE'
+    assert not weighted_label('희석 가중평균유통보통주식수') and not weighted_label('가중평균 유통보통주식수 증가')
+    old={'task':{**task,'kind':'weighted'},'result':{'state':'HOLD_NO_WEIGHTED_ROWS','xml_parse_errors':0}};assert not reusable(old,old['task'])
+    assert reusable({**old,'result':{**old['result'],'parser_version':PARSER_VERSION}},old['task'])
+    class Failed:
+        calls=0;limit=10;stop=False;deadline=time.monotonic()+10
+        def get(self,*a):self.calls+=1;return None
+        def observe(self,*a):pass
+    with TemporaryDirectory() as d:
+        p=Path(d)/'cache.aes';entries={};cl=Failed()
+        counts,changed,metadata=run_collection({'x':task},entries,cl,p,key,'20261201')
+        assert changed==0 and metadata==1 and not reusable(entries['x'],task)
+        counts,changed,metadata=run_collection({'x':task},entries,cl,p,key,'20261202')
+        assert counts=={'PENDING_RETRY_COOLDOWN':1} and cl.calls==1
+        counts,changed,metadata=run_collection({'x':task},entries,cl,p,key,'20261208')
+        assert metadata==1 and cl.calls==2
+    print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 9')
 
 
 def main():
@@ -221,11 +278,11 @@ def main():
     if a.self_test:self_test();return
     require(1<=a.max_calls<=MAX_CALLS,'INVALID_API_BUDGET')
     scope,metrics,link,holds,hashes=load_sources(a.root);report,tasks=plan_scope(scope,metrics,link,holds)
-    path=a.root.resolve()/CACHE_REL;calls=changed=0;counts={};entries={}
+    path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={}
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls);counts,changed=run_collection(tasks,entries,client,path,key);calls=client.calls
-    report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['collection_counts']=dict(counts);report['collection_requested']=a.collect
+        entries=load_cache(path,key);client=Client(dart,a.max_calls);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date']);calls=client.calls
+    report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
     # Publish aggregate counts only; detailed receipt task IDs and evidence are not emitted.
     summary={k:v for k,v in report.items() if k!='rows'};a.out.mkdir(parents=True,exist_ok=True);(a.out/'share_summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
