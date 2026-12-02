@@ -1,43 +1,78 @@
 name: KRX v5 R5 Research Continuity and Forward Returns
 'on':
-  workflow_dispatch:
+  workflow_dispatch: {}
   schedule:
-    - cron: '30 0 * * 1-5' # 09:30 KST, after R4 scheduled 09:15
+    - cron: '30 0 * * 1-5'
+  workflow_run:
+    workflows: ['KRX v5 Full Market Financial Research R4']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: write
 concurrency:
   group: krx-v5-research-continuity-r5
   cancel-in-progress: false
 jobs:
-  continuity:
+  research:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && ((github.event_name != 'workflow_run' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-          persist-credentials: true
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify and archive R4 research evidence
-        run: python scripts/krx_v5_research_continuity_r5_20261116.py
-      - name: Persist R5 audit and performance evidence
-        if: success()
+      - name: Install calendar
+        run: python -m pip install 'exchange-calendars>=4.5,<5' pandas
+      - name: Gate legacy research on actual data readiness
+        id: gate
         run: |
+          python - <<'PYTHON'
+          import datetime as dt, json, os
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+          import exchange_calendars as xc
+          def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
+          now=dt.datetime.now(ZoneInfo('Asia/Seoul'));today=now.date()
+          cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
+          if not cal.is_session(str(today)) or not dt.time(8,30)<=now.time()<dt.time(18):print('SKIP_OUTSIDE_RESEARCH_WINDOW');raise SystemExit(0)
+          day=cal.previous_session(str(today)).strftime('%Y%m%d')
+          if read(Path('data/summary.json'))['latest_trading_date']!=day:print('HOLD_MARKET_NOT_READY');raise SystemExit(0)
+          r4=Path('data/v5_fullmarket_r4/status.json')
+          if not r4.is_file():print('HOLD_R4_MISSING');raise SystemExit(0)
+          x=read(r4)
+          if x.get('state')!='RESEARCH_OUTPUT_BUILT_NOT_FINAL' or x.get('target_market_date')!=day:print('HOLD_R4_NOT_READY');raise SystemExit(0)
+          target=Path('data/v5_research_r5/status.json')
+          if target.is_file():
+              x=read(target)
+              if x.get('state')=='R5_EVIDENCE_BUILT_NOT_FINAL' and x.get('market_date')==day:print('SKIP_ALREADY_COMPLETED');raise SystemExit(0)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('ready=true\nday='+day+'\n')
+          PYTHON
+      - name: Run preserved legacy research
+        if: steps.gate.outputs.ready == 'true'
+        id: research
+        continue-on-error: true
+        run: python scripts/krx_v5_research_continuity_r5_20261116.py
+      - name: Persist legacy evidence safely
+        if: ${{ always() && steps.gate.outputs.ready == 'true' }}
+        run: |
+          set -euo pipefail
+          git add -- data/v5_research_r5/
+          if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/v5_research_r5/
-          if ! git diff --cached --quiet; then
-            git commit -m 'v5 R5: preserve research audit and forward returns'
-            git pull --rebase origin main
-            git push origin HEAD:main
-          fi
-      - name: Upload R5 evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+          base=$(git rev-parse HEAD)
+          git commit -m 'Preserve R5 legacy research evidence'
+          bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "${{ steps.gate.outputs.day }}" legacy-r5
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && steps.gate.outputs.ready == 'true' }}
         with:
           name: krx-v5-research-continuity-r5
           path: data/v5_research_r5/
           retention-days: 90
           if-no-files-found: warn
+      - name: Report actual research failure
+        if: steps.research.outcome == 'failure'
+        run: exit 1
