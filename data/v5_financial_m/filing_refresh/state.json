@@ -1,5 +1,20 @@
 {
   "candidate_list_attempts": {
+    "000020:00119195:[(2025, 'annual'), (2025, 'q3'), (2026, 'q3')]": {
+      "checked_market_date": "20261203",
+      "receipt_count": 11,
+      "retry_after_market_date": "20270102"
+    },
+    "000050:00101628:[(2025, 'annual'), (2025, 'q3'), (2026, 'q3')]": {
+      "checked_market_date": "20261203",
+      "receipt_count": 8,
+      "retry_after_market_date": "20270102"
+    },
+    "000070:00126937:[(2025, 'annual'), (2025, 'q3'), (2026, 'q3')]": {
+      "checked_market_date": "20261203",
+      "receipt_count": 8,
+      "retry_after_market_date": "20270102"
+    },
     "009780:00121154:[(2025, 'annual'), (2025, 'q3'), (2026, 'q3')]": {
       "checked_market_date": "20261127",
       "receipt_count": 8,
@@ -91,7 +106,7 @@
       "retry_after_market_date": "20261231"
     }
   },
-  "last_attempt_market_date": "20261201",
+  "last_attempt_market_date": "20261203",
   "last_error": "",
   "receipts": {
     "20250311001196": {
@@ -267,6 +282,19 @@
       "remark": "연",
       "sha256": "c48786b862ef814644459e8711016085ea16fb6228e64e921efe46033dba2fdd",
       "state": "ARCHIVED",
+      "title": "사업보고서 (2024.12)",
+      "year": 2024
+    },
+    "20250318000739": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20250318",
+      "period": "annual",
+      "receipt": "20250318000739",
+      "remark": "연",
+      "state": "PENDING",
       "title": "사업보고서 (2024.12)",
       "year": 2024
     },
@@ -478,6 +506,19 @@
       "title": "사업보고서 (2024.12)",
       "year": 2024
     },
+    "20250320000941": {
+      "attempts": 0,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20250320",
+      "period": "annual",
+      "receipt": "20250320000941",
+      "remark": "연",
+      "state": "PENDING",
+      "title": "사업보고서 (2024.12)",
+      "year": 2024
+    },
     "20250320001252": {
       "amount_basis": "ANNUAL",
       "archive": "data/v5_financial_m/filing_refresh/raw/20250320001252_CFS.json.gz",
@@ -505,6 +546,19 @@
       "remark": "연",
       "sha256": "c0f208658f7a7cada921b6e1c2c7dc184679a3d685c31e0d5c95b57d1839a107",
       "state": "ARCHIVED",
+      "title": "사업보고서 (2024.12)",
+      "year": 2024
+    },
+    "20250320001362": {
+      "attempts": 0,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20250320",
+      "period": "annual",
+      "receipt": "20250320001362",
+      "remark": "연",
+      "state": "PENDING",
       "title": "사업보고서 (2024.12)",
       "year": 2024
     },
@@ -620,6 +674,19 @@
       "remark": "",
       "sha256": "773639bf0d7897b82797aab9a0e42ba47b32666139d913d676ade4e7a014a72a",
       "state": "ARCHIVED",
+      "title": "분기보고서 (2025.03)",
+      "year": 2025
+    },
+    "20250514000328": {
+      "attempts": 0,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20250514",
+      "period": "q1",
+      "receipt": "20250514000328",
+      "remark": "",
+      "state": "PENDING",
       "title": "분기보고서 (2025.03)",
       "year": 2025
     },
@@ -896,6 +963,19 @@
       "title": "분기보고서 (2025.03)",
       "year": 2025
     },
+    "20250515001997": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20250515",
+      "period": "q1",
+      "receipt": "20250515001997",
+      "remark": "",
+      "state": "PENDING",
+      "title": "분기보고서 (2025.03)",
+      "year": 2025
+    },
     "20250515002014": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20250515002014_CFS.json.gz",
@@ -968,6 +1048,19 @@
       "remark": "",
       "sha256": "03ebe0c32ad73da4e8e1aa6871430d1e17da40728a5d38cb80f280e86de2cde5",
       "state": "ARCHIVED",
+      "title": "분기보고서 (2025.03)",
+      "year": 2025
+    },
+    "20250515002529": {
+      "attempts": 0,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20250515",
+      "period": "q1",
+      "receipt": "20250515002529",
+      "remark": "",
+      "state": "PENDING",
       "title": "분기보고서 (2025.03)",
       "year": 2025
     },
@@ -1380,6 +1473,19 @@
       "title": "반기보고서 (2025.06)",
       "year": 2025
     },
+    "20250814002720": {
+      "attempts": 0,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20250814",
+      "period": "half",
+      "receipt": "20250814002720",
+      "remark": "",
+      "state": "PENDING",
+      "title": "반기보고서 (2025.06)",
+      "year": 2025
+    },
     "20250814002851": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20250814002851_CFS.json.gz",
@@ -1502,6 +1608,32 @@
       "remark": "",
       "sha256": "87fbbd845ca2f17134f386f080383e7f6650b19c0cb57a9ee41c7f53afe3c374",
       "state": "ARCHIVED",
+      "title": "반기보고서 (2025.06)",
+      "year": 2025
+    },
+    "20250814003649": {
+      "attempts": 0,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20250814",
+      "period": "half",
+      "receipt": "20250814003649",
+      "remark": "",
+      "state": "PENDING",
+      "title": "반기보고서 (2025.06)",
+      "year": 2025
+    },
+    "20250814003817": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20250814",
+      "period": "half",
+      "receipt": "20250814003817",
+      "remark": "",
+      "state": "PENDING",
       "title": "반기보고서 (2025.06)",
       "year": 2025
     },
@@ -1729,6 +1861,31 @@
       "title": "분기보고서 (2025.09)",
       "year": 2025
     },
+    "20251114000501": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20251114000501_CFS.json.gz",
+      "attempts": 1,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20251114",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20251114000501",
+      "remark": "",
+      "sha256": "029574617c94590ffe994367651201dd20f5e7038118ca5b6116caa921c22226",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2025.09)",
+      "year": 2025
+    },
     "20251114000520": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20251114000520_CFS.json.gz",
@@ -1879,6 +2036,31 @@
       "title": "분기보고서 (2025.09)",
       "year": 2025
     },
+    "20251114002370": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20251114002370_CFS.json.gz",
+      "attempts": 1,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20251114",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20251114002370",
+      "remark": "",
+      "sha256": "7053e3a021956794558df3734303f82e6024e30b3f129aacb441150d400bf100",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2025.09)",
+      "year": 2025
+    },
     "20251114002513": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20251114002513_CFS.json.gz",
@@ -1950,6 +2132,31 @@
       "receipt": "20251114002587",
       "remark": "",
       "sha256": "c21bee2b5091d2865ec05e5a279a50a8f705631b19cac6497ad3b6a4289a9bc0",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2025.09)",
+      "year": 2025
+    },
+    "20251114002607": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20251114002607_CFS.json.gz",
+      "attempts": 1,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20251114",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20251114002607",
+      "remark": "",
+      "sha256": "5e44506ea181e569fbc12ac2ba557fa9121f8daec81e07f362c85c9ee48f73a1",
       "state": "ARCHIVED",
       "title": "분기보고서 (2025.09)",
       "year": 2025
@@ -2174,6 +2381,66 @@
       "receipt": "20260318000249",
       "remark": "연",
       "sha256": "95af8cf221fcb45c866734f0e39986876b576c4e26b88afeee1aba0b01ff2826",
+      "state": "ARCHIVED",
+      "title": "사업보고서 (2025.12)",
+      "year": 2025
+    },
+    "20260318000486": {
+      "amount_basis": "ANNUAL",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20260318000486_CFS.json.gz",
+      "attempts": 1,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20260318",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "previous_assets",
+        "previous_equity",
+        "previous_liabilities",
+        "previous_profit",
+        "previous_revenue",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "annual",
+      "receipt": "20260318000486",
+      "remark": "연",
+      "sha256": "7ed01edf0918e804c0113acc905222498cd7c9edca88c4318e18658ee44997b8",
+      "state": "ARCHIVED",
+      "title": "사업보고서 (2025.12)",
+      "year": 2025
+    },
+    "20260318001027": {
+      "amount_basis": "ANNUAL",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20260318001027_CFS.json.gz",
+      "attempts": 1,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20260318",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "previous_assets",
+        "previous_equity",
+        "previous_liabilities",
+        "previous_profit",
+        "previous_revenue",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "annual",
+      "receipt": "20260318001027",
+      "remark": "연",
+      "sha256": "f10c90eb01d6f88609535584bc525a5c7458fbf3cf2b75c7f11e6562ee05bbb0",
       "state": "ARCHIVED",
       "title": "사업보고서 (2025.12)",
       "year": 2025
@@ -2422,6 +2689,36 @@
       "receipt": "20260323000607",
       "remark": "정연",
       "state": "SUPERSEDED_METADATA_ONLY",
+      "title": "사업보고서 (2025.12)",
+      "year": 2025
+    },
+    "20260323001299": {
+      "amount_basis": "ANNUAL",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20260323001299_CFS.json.gz",
+      "attempts": 1,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20260323",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "previous_assets",
+        "previous_equity",
+        "previous_liabilities",
+        "previous_profit",
+        "previous_revenue",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "annual",
+      "receipt": "20260323001299",
+      "remark": "연",
+      "sha256": "12dd1a278dd26f65c12d16f4df0e2c8b6d29a9ccbbdcfffc6b7ec50d21b397f5",
+      "state": "ARCHIVED",
       "title": "사업보고서 (2025.12)",
       "year": 2025
     },
@@ -2698,6 +2995,19 @@
       "title": "분기보고서 (2026.03)",
       "year": 2026
     },
+    "20260515000613": {
+      "attempts": 0,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20260515",
+      "period": "q1",
+      "receipt": "20260515000613",
+      "remark": "",
+      "state": "PENDING",
+      "title": "분기보고서 (2026.03)",
+      "year": 2026
+    },
     "20260515000862": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20260515000862_CFS.json.gz",
@@ -2760,6 +3070,19 @@
       "title": "분기보고서 (2026.03)",
       "year": 2026
     },
+    "20260515001602": {
+      "attempts": 0,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20260515",
+      "period": "q1",
+      "receipt": "20260515001602",
+      "remark": "",
+      "state": "PENDING",
+      "title": "분기보고서 (2026.03)",
+      "year": 2026
+    },
     "20260515001642": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20260515001642_CFS.json.gz",
@@ -2807,6 +3130,19 @@
       "remark": "",
       "sha256": "efd6971339c9f52c47e13d2f70a393270af8427ac906ce0c2f2e1d3abb5bf34f",
       "state": "ARCHIVED",
+      "title": "분기보고서 (2026.03)",
+      "year": 2026
+    },
+    "20260515002168": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20260515",
+      "period": "q1",
+      "receipt": "20260515002168",
+      "remark": "정",
+      "state": "SUPERSEDED_METADATA_ONLY",
       "title": "분기보고서 (2026.03)",
       "year": 2026
     },
@@ -2933,6 +3269,19 @@
       "sha256": "214598dd80be76b2e3379d5ad468f960f0a18ca90b32eb3919e01b5e148c805a",
       "state": "ARCHIVED",
       "title": "분기보고서 (2026.03)",
+      "year": 2026
+    },
+    "20260617000496": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20260617",
+      "period": "q1",
+      "receipt": "20260617000496",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]분기보고서 (2026.03)",
       "year": 2026
     },
     "20260618000383": {
@@ -3326,6 +3675,32 @@
       "title": "반기보고서 (2026.06)",
       "year": 2026
     },
+    "20260814001991": {
+      "attempts": 0,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20260814",
+      "period": "half",
+      "receipt": "20260814001991",
+      "remark": "",
+      "state": "PENDING",
+      "title": "반기보고서 (2026.06)",
+      "year": 2026
+    },
+    "20260814002065": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20260814",
+      "period": "half",
+      "receipt": "20260814002065",
+      "remark": "정",
+      "state": "SUPERSEDED_METADATA_ONLY",
+      "title": "[첨부추가]반기보고서 (2026.06)",
+      "year": 2026
+    },
     "20260814002219": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20260814002219_CFS.json.gz",
@@ -3349,6 +3724,19 @@
       "sha256": "bd81c40cff5e8cc66bbacd29192ba6f115d49f8e37aad9d82a869fe8ff20fcf2",
       "state": "ARCHIVED",
       "title": "반기보고서 (2026.06)",
+      "year": 2026
+    },
+    "20260814002645": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20260814",
+      "period": "half",
+      "receipt": "20260814002645",
+      "remark": "정",
+      "state": "SUPERSEDED_METADATA_ONLY",
+      "title": "[기재정정]반기보고서 (2026.06)",
       "year": 2026
     },
     "20260814002807": {
@@ -3481,6 +3869,19 @@
       "title": "반기보고서 (2026.06)",
       "year": 2026
     },
+    "20260814003664": {
+      "attempts": 0,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20260814",
+      "period": "half",
+      "receipt": "20260814003664",
+      "remark": "",
+      "state": "PENDING",
+      "title": "반기보고서 (2026.06)",
+      "year": 2026
+    },
     "20260814003902": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20260814003902_CFS.json.gz",
@@ -3514,6 +3915,19 @@
       "filing_date": "20260930",
       "period": "half",
       "receipt": "20260930000482",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]반기보고서 (2026.06)",
+      "year": 2026
+    },
+    "20261002000407": {
+      "attempts": 0,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20261002",
+      "period": "half",
+      "receipt": "20261002000407",
       "remark": "",
       "state": "PENDING",
       "title": "[기재정정]반기보고서 (2026.06)",
@@ -3756,6 +4170,31 @@
       "title": "분기보고서 (2026.09)",
       "year": 2026
     },
+    "20261113001287": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261113001287_CFS.json.gz",
+      "attempts": 1,
+      "code": "000070",
+      "corp_cls": "Y",
+      "corp_code": "00126937",
+      "filing_date": "20261113",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20261113001287",
+      "remark": "",
+      "sha256": "d95d6099b7371a7ca13b3a550e247784d39b022a20fd8b07d89d823967665aa1",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2026.09)",
+      "year": 2026
+    },
     "20261116000166": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20261116000166_CFS.json.gz",
@@ -3856,6 +4295,31 @@
       "title": "분기보고서 (2026.09)",
       "year": 2026
     },
+    "20261116000859": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261116000859_CFS.json.gz",
+      "attempts": 1,
+      "code": "000020",
+      "corp_cls": "Y",
+      "corp_code": "00119195",
+      "filing_date": "20261116",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20261116000859",
+      "remark": "",
+      "sha256": "af418465ccf395654aa7200ef8253f82c1535215f2bfdb13378c045ece7b04fd",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2026.09)",
+      "year": 2026
+    },
     "20261116000987": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20261116000987_CFS.json.gz",
@@ -3931,6 +4395,31 @@
       "title": "분기보고서 (2026.09)",
       "year": 2026
     },
+    "20261116001328": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261116001328_CFS.json.gz",
+      "attempts": 1,
+      "code": "000050",
+      "corp_cls": "Y",
+      "corp_code": "00101628",
+      "filing_date": "20261116",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20261116001328",
+      "remark": "",
+      "sha256": "476699b4d0de769b1231216fa693e8b52a731bbd68c685fe3e101bd96e42994a",
+      "state": "ARCHIVED",
+      "title": "분기보고서 (2026.09)",
+      "year": 2026
+    },
     "20261116001736": {
       "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
       "archive": "data/v5_financial_m/filing_refresh/raw/20261116001736_CFS.json.gz",
@@ -3995,15 +4484,27 @@
       "year": 2026
     },
     "20261118000133": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261118000133_CFS.json.gz",
+      "attempts": 1,
       "code": "005010",
       "corp_cls": "Y",
       "corp_code": "00156488",
       "filing_date": "20261118",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261118000133",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "5093a6b34d0f908eebc26a8b50bc771f6770b1b2e2ed66b423145a2f6d736619",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4262,15 +4763,27 @@
       "year": 2025
     },
     "20261123000065": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261123000065_CFS.json.gz",
+      "attempts": 1,
       "code": "006110",
       "corp_cls": "Y",
       "corp_code": "00126779",
       "filing_date": "20261123",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261123000065",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "fe3105a0b5a16da3bf0d1fa016d7c633f7cc3be944658e7353bbeec7d3566a9f",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4288,15 +4801,28 @@
       "year": 2026
     },
     "20261123000228": {
-      "attempts": 0,
+      "amount_basis": "ANNUAL",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261123000228_OFS.json.gz",
+      "attempts": 1,
       "code": "032580",
       "corp_cls": "K",
       "corp_code": "00189538",
       "filing_date": "20261123",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "liabilities",
+        "previous_assets",
+        "previous_liabilities",
+        "previous_revenue",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "annual",
       "receipt": "20261123000228",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "3ffc4f8348d195c29f9db9e6efe2e6c720cb267bebb326dbc4454ee0d69941d5",
+      "state": "ARCHIVED",
       "title": "[기재정정]사업보고서 (2025.12)",
       "year": 2025
     },
@@ -4440,15 +4966,27 @@
       "year": 2026
     },
     "20261127000773": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261127000773_CFS.json.gz",
+      "attempts": 1,
       "code": "002420",
       "corp_cls": "Y",
       "corp_code": "00133618",
       "filing_date": "20261127",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261127000773",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "04491087ad8f6c6c1d4a71a6bb9a0c904a28f755c8147b9f2152f3300386c1e4",
+      "state": "ARCHIVED",
       "title": "분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4516,15 +5054,27 @@
       "year": 2026
     },
     "20261127001641": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261127001641_CFS.json.gz",
+      "attempts": 1,
       "code": "026890",
       "corp_cls": "Y",
       "corp_code": "00117498",
       "filing_date": "20261127",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261127001641",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "254cc592c0a01f348e2a3c4c631932b26d5f2be7aa767576f5edbf01d203b892",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4620,28 +5170,48 @@
       "year": 2026
     },
     "20261130000485": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130000485_CFS.json.gz",
+      "attempts": 1,
       "code": "000370",
       "corp_cls": "Y",
       "corp_code": "00135917",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130000485",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "4d4f3aa135055f5a20947af294f94adad782ce749f9871fb635417947853fee3",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
     "20261130000675": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130000675_CFS.json.gz",
+      "attempts": 1,
       "code": "003690",
       "corp_cls": "Y",
       "corp_code": "00113191",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "liabilities"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130000675",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "4a9ebb4f2b1e663885173d31a343431764eacbe1c6b055022b682e6829fd9197",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4659,15 +5229,21 @@
       "year": 2026
     },
     "20261130001083": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130001083_OFS.json.gz",
+      "attempts": 1,
       "code": "000540",
       "corp_cls": "Y",
       "corp_code": "00103176",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [],
+      "normalized_status": "EMPTY_ACCOUNTS",
       "period": "q3",
       "receipt": "20261130001083",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "37222bf2052cd6d337c6b158418105b5fe2f98d06175ca0f85bbc64d726ea1da",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4711,28 +5287,51 @@
       "year": 2026
     },
     "20261130001510": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130001510_CFS.json.gz",
+      "attempts": 1,
       "code": "085620",
       "corp_cls": "Y",
       "corp_code": "00112332",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130001510",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "49198e4381340280d0ae630ddc3a42685ef513ff938f120ec55db0d2e76ed0e3",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
     "20261130001517": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130001517_CFS.json.gz",
+      "attempts": 1,
       "code": "000880",
       "corp_cls": "Y",
       "corp_code": "00160588",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit",
+        "revenue"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130001517",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "f60941752cd88bed251d6fed04656d2e8f3ae5fc72f6978feab9391ea3d444dc",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4750,15 +5349,26 @@
       "year": 2026
     },
     "20261130001541": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130001541_CFS.json.gz",
+      "attempts": 1,
       "code": "001450",
       "corp_cls": "Y",
       "corp_code": "00164973",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130001541",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "b444606eb8045e79df8bea092360723ecb130cd378c8aad1b93165b15730bc75",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4839,15 +5449,24 @@
       "year": 2026
     },
     "20261130001683": {
-      "attempts": 0,
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261130001683_OFS.json.gz",
+      "attempts": 1,
       "code": "000400",
       "corp_cls": "Y",
       "corp_code": "00113562",
       "filing_date": "20261130",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "liabilities"
+      ],
+      "normalized_status": "000",
       "period": "q3",
       "receipt": "20261130001683",
       "remark": "",
-      "state": "PENDING",
+      "sha256": "b5f123d8bdaf4e157483ff973b7db2b7d39f45251fdb7649fac14b0de24d26a0",
+      "state": "ARCHIVED",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
     },
@@ -4993,9 +5612,122 @@
       "state": "PENDING",
       "title": "[기재정정]분기보고서 (2026.09)",
       "year": 2026
+    },
+    "20261202000090": {
+      "attempts": 0,
+      "code": "158430",
+      "corp_cls": "K",
+      "corp_code": "00595182",
+      "filing_date": "20261202",
+      "period": "q3",
+      "receipt": "20261202000090",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]분기보고서 (2026.09)",
+      "year": 2026
+    },
+    "20261202000104": {
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261202000104_CFS.json.gz",
+      "attempts": 1,
+      "code": "024110",
+      "corp_cls": "Y",
+      "corp_code": "00149646",
+      "filing_date": "20261202",
+      "last_attempt_market_date": "20261203",
+      "normalized_fields": [
+        "assets",
+        "equity",
+        "liabilities",
+        "profit"
+      ],
+      "normalized_status": "000",
+      "period": "q3",
+      "receipt": "20261202000104",
+      "remark": "",
+      "sha256": "484f67764c54041f1157ea68bf17e034498eda58ed3e63c02025c14e748a8b78",
+      "state": "ARCHIVED",
+      "title": "[기재정정]분기보고서 (2026.09)",
+      "year": 2026
+    },
+    "20261202000415": {
+      "attempts": 0,
+      "code": "377190",
+      "corp_cls": "Y",
+      "corp_code": "01475609",
+      "filing_date": "20261202",
+      "receipt": "20261202000415",
+      "remark": "연",
+      "state": "UNSUPPORTED_REPORT_REVIEW",
+      "title": "사업보고서 (2026.09)"
+    },
+    "20261203000112": {
+      "attempts": 0,
+      "code": "044490",
+      "corp_cls": "K",
+      "corp_code": "00186799",
+      "filing_date": "20261203",
+      "period": "half",
+      "receipt": "20261203000112",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]반기보고서 (2026.06)",
+      "year": 2026
+    },
+    "20261203000397": {
+      "attempts": 0,
+      "code": "355390",
+      "corp_cls": "K",
+      "corp_code": "01514005",
+      "filing_date": "20261203",
+      "period": "q1",
+      "receipt": "20261203000397",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]분기보고서 (2026.03)",
+      "year": 2026
+    },
+    "20261203000400": {
+      "attempts": 0,
+      "code": "355390",
+      "corp_cls": "K",
+      "corp_code": "01514005",
+      "filing_date": "20261203",
+      "period": "half",
+      "receipt": "20261203000400",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]반기보고서 (2026.06)",
+      "year": 2026
+    },
+    "20261203000404": {
+      "attempts": 0,
+      "code": "355390",
+      "corp_cls": "K",
+      "corp_code": "01514005",
+      "filing_date": "20261203",
+      "period": "q3",
+      "receipt": "20261203000404",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]분기보고서 (2026.09)",
+      "year": 2026
+    },
+    "20261203000421": {
+      "attempts": 0,
+      "code": "258610",
+      "corp_cls": "K",
+      "corp_code": "00961507",
+      "filing_date": "20261203",
+      "period": "q3",
+      "receipt": "20261203000421",
+      "remark": "",
+      "state": "PENDING",
+      "title": "[기재정정]분기보고서 (2026.09)",
+      "year": 2026
     }
   },
-  "scanned_through": "20261201",
+  "scanned_through": "20261203",
   "schema": 1,
-  "updated_utc": "2026-12-01T23:36:31.490757+00:00"
+  "updated_utc": "2026-12-03T23:37:41.706901+00:00"
 }
