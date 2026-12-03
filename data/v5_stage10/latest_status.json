@@ -1,16 +1,12 @@
 {
-  "schema_version": 1,
-  "state": "HOLD_INCOMPLETE_OR_STALE_EVIDENCE",
-  "generated_kst": "2026-12-02T08:15:01.477221+09:00",
-  "evaluation_date_kst": "20261202",
-  "expected_market_date": "20261201",
-  "market_date": "20261130",
-  "source_commit": "b99ad6d04cf9d0dfd5757bd30c2ab981a1eb8931",
-  "run_id": "46767865628",
-  "runs": {},
-  "blockers": [
-    "EXPECTED_PREVIOUS_KRX_SESSION_NOT_AVAILABLE"
-  ],
+  "schema_version": 2,
+  "state": "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY",
+  "market_date": "20261201",
+  "expected_market_date": "20261202",
+  "evaluation_date_kst": "20261203",
+  "generated_kst": "2026-12-03T13:21:13.237757+09:00",
+  "source_commit": "68c0c8c9d24df3b965bc016082bbac82911df1ff",
+  "run_id": "47034562688",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -18,10 +14,10 @@
   "investment_decisions_authorized": false,
   "financial_api_calls": 0,
   "intraday_prices_verified": false,
+  "blockers": [
+    "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY"
+  ],
   "notes": [
-    "Previous KRX session only; not live prices.",
-    "Research candidates are not investment grades or trade signals.",
-    "No private KIS raw values or decrypted data are published.",
-    "Scheduled readers must independently check current date, latest workflow status, and source freshness."
+    "Full scope aggregate only; provisional counts not investment grades."
   ]
 }
