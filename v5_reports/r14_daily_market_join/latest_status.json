@@ -6,7 +6,7 @@
   "investment_decisions_authorized": false,
   "matched_candidates": 137,
   "missing_or_ambiguous_candidates": 0,
-  "official_market_date": "20261201",
+  "official_market_date": "20261203",
   "official_per_pbr_verified": false,
   "research_candidates": 137,
   "research_grade_counts_asof_cohort": {
@@ -15,16 +15,17 @@
   },
   "research_market_date": "20261120",
   "source_sha256": {
-    "latest_market": "13083e7e68cba3e9de44a0abd36611bd698ab1a3b4a67b7ebe727687f8245314",
-    "market_summary": "bb794cf5ae88975e4933e0f35cf6183397f0a7f7ac4a2414517e0c161ac64077",
+    "latest_market": "471092654f2692f840d9170e23ef0e653a6002e9a98877418cfc5b1a2ed82b51",
+    "market_summary": "9058b2dba994a209e99e80af453fb2bec6a37ace8c129e77d6c9bc45cda8e5bd",
     "research_candidates": "3070dac2c988c4b890b8b12415b9e189e70e70131c5f5e2aed3ded73aecf43ee"
   },
   "state": "RESEARCH_ONLY_FULL_JOIN_VERIFIED",
   "technical_indicators_asof": "20261130",
-  "total_official_market_rows": 2771,
+  "total_official_market_rows": 2772,
   "unadjusted_price_direction": {
-    "down": 25,
-    "up": 112
+    "down": 14,
+    "flat": 1,
+    "up": 122
   },
   "version": "KRX_V5_R14_DAILY_OFFICIAL_PRICE_JOIN_V1",
   "warnings": [
