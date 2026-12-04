@@ -1,14 +1,25 @@
 {
   "version": "R4",
-  "run_at_kst": "2026-12-03T06:36:52.643337+09:00",
+  "run_at_kst": "2026-12-04T10:07:19.498576+09:00",
   "mode": "INCREMENTAL_FINANCIAL_RESEARCH",
   "final_buy_signals": 0,
   "official_per_pbr_verified": false,
-  "target_market_date": "20261202",
-  "state": "FAILED",
-  "market_rows": 2771,
-  "market_dates": [
-    "20261201"
-  ],
-  "error": "Stage60 08:30 verified market snapshot missing"
+  "target_market_date": "20261203",
+  "market_rows": 2772,
+  "eligible_rows": 1286,
+  "share_class": "UNVERIFIED_FOR_ALL",
+  "state": "RESEARCH_OUTPUT_BUILT_NOT_FINAL",
+  "dart_api_calls": 120,
+  "dart_records_refreshed": 3,
+  "financial_cache_entries": 303,
+  "financial_complete_in_universe": 289,
+  "provisional_ab_count": 189,
+  "official_valuation_verified": 0,
+  "errors": [],
+  "error_count": 0,
+  "warnings": [
+    "Provisional screening only; 2025/2026 annual and interim results are not directly comparable",
+    "No verified official PER/PBR, share-class, owner-share-count or investment-grade price targets",
+    "DART financials are refreshed incrementally; full market coverage requires multiple runs"
+  ]
 }
