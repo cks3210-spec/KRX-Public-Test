@@ -748,7 +748,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-16T01:11:06+00:00"
+      "2026-12-07T02:23:22+00:00"
     ],
     "ISU_NM": "한화",
     "period": "2026_Q3"
@@ -956,7 +956,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T02:48:26+00:00"
+      "2026-12-07T02:23:30+00:00"
     ],
     "ISU_NM": "유진투자증권",
     "period": "2026_Q3"
@@ -1216,7 +1216,7 @@
       "2025",
       "11012",
       "CFS",
-      "2026-11-30T02:56:02+00:00"
+      "2026-12-07T02:25:11+00:00"
     ],
     "ISU_NM": "현대차증권",
     "period": "2025_H1"
@@ -1398,7 +1398,7 @@
       "2026",
       "11012",
       "CFS",
-      "2026-11-30T03:00:54+00:00"
+      "2026-12-07T02:26:21+00:00"
     ],
     "ISU_NM": "신영증권",
     "period": "2026_H1"
@@ -2646,7 +2646,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T03:12:20+00:00"
+      "2026-12-07T02:28:19+00:00"
     ],
     "ISU_NM": "한화투자증권",
     "period": "2026_Q3"
@@ -2672,7 +2672,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T03:12:27+00:00"
+      "2026-12-07T02:28:21+00:00"
     ],
     "ISU_NM": "대신증권",
     "period": "2026_Q3"
@@ -4180,7 +4180,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T03:26:00+00:00"
+      "2026-12-07T02:30:40+00:00"
     ],
     "ISU_NM": "삼성전자",
     "period": "2026_Q3"
@@ -4570,7 +4570,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T03:33:09+00:00"
+      "2026-12-07T02:32:24+00:00"
     ],
     "ISU_NM": "미래에셋증권",
     "period": "2026_Q3"
@@ -6007,29 +6007,29 @@
   },
   "011690": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": -5742661933,
+    "ttm_net_income_krw": -6169368702,
     "prior_fy_net_income_krw": -9589829102,
-    "current_ytd_net_income_krw": -200247065,
-    "previous_ytd_net_income_krw": -4047414234,
+    "current_ytd_net_income_krw": -1669843775,
+    "previous_ytd_net_income_krw": -5090304175,
     "equity_start_krw": 98967354275,
-    "equity_end_krw": 99720518532,
-    "roe_ttm_pct_diagnostic": -5.781,
-    "cfo_ttm_krw": -32143103483,
+    "equity_end_krw": 97354669375,
+    "roe_ttm_pct_diagnostic": -6.285,
+    "cfo_ttm_krw": -33115500775,
     "prior_fy_cfo_krw": -2005847889,
-    "current_ytd_cfo_krw": -25409510567,
-    "previous_ytd_cfo_krw": 4727745027,
+    "current_ytd_cfo_krw": -28528800574,
+    "previous_ytd_cfo_krw": 2580852312,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T09:20:04+00:00"
+      "2026-12-07T02:33:37+00:00"
     ],
     "ISU_NM": "와이투솔루션",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "011760": {
     "status": "COMPLETE",
@@ -7066,7 +7066,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T03:45:32+00:00"
+      "2026-12-07T02:34:55+00:00"
     ],
     "ISU_NM": "DB증권",
     "period": "2026_Q3"
@@ -9042,7 +9042,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T04:01:43+00:00"
+      "2026-12-07T02:38:00+00:00"
     ],
     "ISU_NM": "교보증권",
     "period": "2026_Q3"
@@ -10966,36 +10966,36 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T04:17:23+00:00"
+      "2026-12-07T02:40:16+00:00"
     ],
     "ISU_NM": "키움증권",
     "period": "2026_Q3"
   },
   "039560": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": -5130003870,
+    "ttm_net_income_krw": 4814692915,
     "prior_fy_net_income_krw": 4191427824,
-    "current_ytd_net_income_krw": 17507190969,
-    "previous_ytd_net_income_krw": 26828622663,
+    "current_ytd_net_income_krw": 38290368196,
+    "previous_ytd_net_income_krw": 37667103105,
     "equity_start_krw": 343678805672,
-    "equity_end_krw": 366459301798,
-    "roe_ttm_pct_diagnostic": -1.445,
-    "cfo_ttm_krw": 52833997597,
+    "equity_end_krw": 384113563874,
+    "roe_ttm_pct_diagnostic": 1.323,
+    "cfo_ttm_krw": 32687997285,
     "prior_fy_cfo_krw": 19425348249,
-    "current_ytd_cfo_krw": 21494198322,
-    "previous_ytd_cfo_krw": -11914451026,
+    "current_ytd_cfo_krw": 18119181353,
+    "previous_ytd_cfo_krw": 4856532317,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T10:01:42+00:00"
+      "2026-12-07T02:40:20+00:00"
     ],
     "ISU_NM": "다산네트웍스",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "039570": {
     "status": "COMPLETE",
@@ -11642,7 +11642,7 @@
       "2026",
       "11014",
       "OFS",
-      "2026-11-30T04:22:13+00:00"
+      "2026-12-07T02:40:41+00:00"
     ],
     "ISU_NM": "태웅",
     "period": "2026_Q3"
@@ -11753,29 +11753,29 @@
   },
   "046120": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 8095014406,
+    "ttm_net_income_krw": -8985996061,
     "prior_fy_net_income_krw": 793321203,
-    "current_ytd_net_income_krw": 14036066977,
-    "previous_ytd_net_income_krw": 6734373774,
+    "current_ytd_net_income_krw": 2553030772,
+    "previous_ytd_net_income_krw": 12332348036,
     "equity_start_krw": 111069569129,
-    "equity_end_krw": 105464227210,
-    "roe_ttm_pct_diagnostic": 7.477,
-    "cfo_ttm_krw": -14606704886,
+    "equity_end_krw": 97888553602,
+    "roe_ttm_pct_diagnostic": -8.601,
+    "cfo_ttm_krw": -10527493158,
     "prior_fy_cfo_krw": -6269083927,
-    "current_ytd_cfo_krw": -13492904748,
-    "previous_ytd_cfo_krw": -5155283789,
+    "current_ytd_cfo_krw": -14214106460,
+    "previous_ytd_cfo_krw": -9955697229,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T10:07:20+00:00"
+      "2026-12-07T02:40:45+00:00"
     ],
     "ISU_NM": "오르비텍",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "046440": {
     "status": "COMPLETE",
@@ -11909,29 +11909,29 @@
   },
   "047310": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 8799095645,
+    "ttm_net_income_krw": -974686477,
     "prior_fy_net_income_krw": -12318778055,
-    "current_ytd_net_income_krw": 12532942637,
-    "previous_ytd_net_income_krw": -8584931063,
+    "current_ytd_net_income_krw": 12500882187,
+    "previous_ytd_net_income_krw": 1156790609,
     "equity_start_krw": 197784961950,
-    "equity_end_krw": 217585002374,
-    "roe_ttm_pct_diagnostic": 4.237,
-    "cfo_ttm_krw": 10396752502,
+    "equity_end_krw": 211425779133,
+    "roe_ttm_pct_diagnostic": -0.476,
+    "cfo_ttm_krw": 26329852783,
     "prior_fy_cfo_krw": 16636241893,
-    "current_ytd_cfo_krw": -5361573219,
-    "previous_ytd_cfo_krw": 877916172,
+    "current_ytd_cfo_krw": 31118629447,
+    "previous_ytd_cfo_krw": 21425018557,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T10:08:07+00:00"
+      "2026-12-07T02:40:50+00:00"
     ],
     "ISU_NM": "파워로직스",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "047770": {
     "status": "COMPLETE",
@@ -15679,29 +15679,29 @@
   },
   "083420": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 20128202754,
+    "ttm_net_income_krw": 15479637484,
     "prior_fy_net_income_krw": 9652144105,
-    "current_ytd_net_income_krw": 12539666421,
-    "previous_ytd_net_income_krw": 2063607772,
+    "current_ytd_net_income_krw": 12413815748,
+    "previous_ytd_net_income_krw": 6586322369,
     "equity_start_krw": 128267645103,
-    "equity_end_krw": 137075099684,
-    "roe_ttm_pct_diagnostic": 15.171,
-    "cfo_ttm_krw": 13352312623,
+    "equity_end_krw": 135083143091,
+    "roe_ttm_pct_diagnostic": 11.756,
+    "cfo_ttm_krw": 17918168044,
     "prior_fy_cfo_krw": 16665226396,
-    "current_ytd_cfo_krw": 5872228255,
-    "previous_ytd_cfo_krw": 9185142028,
+    "current_ytd_cfo_krw": 13009555948,
+    "previous_ytd_cfo_krw": 11756614300,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "OFS",
-      "2026-11-03T10:31:13+00:00"
+      "2026-12-07T02:43:21+00:00"
     ],
     "ISU_NM": "그린케미칼",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "083450": {
     "status": "COMPLETE",
@@ -15854,7 +15854,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T04:46:10+00:00"
+      "2026-12-07T02:43:26+00:00"
     ],
     "ISU_NM": "휴온스글로벌",
     "period": "2026_Q3"
@@ -16582,7 +16582,7 @@
       "2026",
       "11014",
       "CFS",
-      "2026-11-30T05:01:51+00:00"
+      "2026-12-07T02:46:21+00:00"
     ],
     "ISU_NM": "아모레퍼시픽",
     "period": "2026_Q3"
@@ -17265,29 +17265,29 @@
   },
   "095190": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": -2032003225,
+    "ttm_net_income_krw": -1974768208,
     "prior_fy_net_income_krw": -6941945613,
-    "current_ytd_net_income_krw": 1336731402,
-    "previous_ytd_net_income_krw": -3573210986,
+    "current_ytd_net_income_krw": -694168733,
+    "previous_ytd_net_income_krw": -5661346138,
     "equity_start_krw": 108410281400,
-    "equity_end_krw": 110297181952,
-    "roe_ttm_pct_diagnostic": -1.858,
-    "cfo_ttm_krw": 9673832048,
+    "equity_end_krw": 115810093802,
+    "roe_ttm_pct_diagnostic": -1.761,
+    "cfo_ttm_krw": 18148067896,
     "prior_fy_cfo_krw": 15129000942,
-    "current_ytd_cfo_krw": -1091222163,
-    "previous_ytd_cfo_krw": 4363946731,
+    "current_ytd_cfo_krw": -2906321982,
+    "previous_ytd_cfo_krw": -5925388936,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "OFS",
-      "2026-11-03T10:49:19+00:00"
+      "2026-12-07T02:46:58+00:00"
     ],
     "ISU_NM": "신화프리텍",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "095340": {
     "status": "COMPLETE",
@@ -18955,29 +18955,29 @@
   },
   "115500": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 2229667268,
+    "ttm_net_income_krw": 2106276142,
     "prior_fy_net_income_krw": 2527450060,
-    "current_ytd_net_income_krw": 755661356,
-    "previous_ytd_net_income_krw": 1053444148,
+    "current_ytd_net_income_krw": 986759770,
+    "previous_ytd_net_income_krw": 1407933688,
     "equity_start_krw": 19680713875,
-    "equity_end_krw": 18264752136,
-    "roe_ttm_pct_diagnostic": 11.752,
-    "cfo_ttm_krw": 1222493868,
+    "equity_end_krw": 18371808622,
+    "roe_ttm_pct_diagnostic": 11.07,
+    "cfo_ttm_krw": 822384894,
     "prior_fy_cfo_krw": 62790389,
-    "current_ytd_cfo_krw": 2026356165,
-    "previous_ytd_cfo_krw": 866652686,
+    "current_ytd_cfo_krw": 2678187525,
+    "previous_ytd_cfo_krw": 1918593020,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "OFS",
-      "2026-11-03T11:02:55+00:00"
+      "2026-12-07T02:48:31+00:00"
     ],
     "ISU_NM": "케이씨에스",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "117580": {
     "status": "COMPLETE",
@@ -19137,159 +19137,159 @@
   },
   "119850": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 43619220202,
+    "ttm_net_income_krw": 20427606574,
     "prior_fy_net_income_krw": 40016826711,
-    "current_ytd_net_income_krw": 26420344806,
-    "previous_ytd_net_income_krw": 22817951315,
+    "current_ytd_net_income_krw": 15009203838,
+    "previous_ytd_net_income_krw": 34598423975,
     "equity_start_krw": 221486910749,
-    "equity_end_krw": 246984283803,
-    "roe_ttm_pct_diagnostic": 18.622,
-    "cfo_ttm_krw": 46231196140,
+    "equity_end_krw": 237318773692,
+    "roe_ttm_pct_diagnostic": 8.905,
+    "cfo_ttm_krw": 34748394310,
     "prior_fy_cfo_krw": 41079015426,
-    "current_ytd_cfo_krw": -15034430531,
-    "previous_ytd_cfo_krw": -20186611245,
+    "current_ytd_cfo_krw": 7256344673,
+    "previous_ytd_cfo_krw": 13586965789,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T11:03:48+00:00"
+      "2026-11-30T05:19:59+00:00"
     ],
     "ISU_NM": "지엔씨에너지",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "120110": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 148411396237,
+    "ttm_net_income_krw": 133983445770,
     "prior_fy_net_income_krw": 51573520480,
-    "current_ytd_net_income_krw": 145704571228,
-    "previous_ytd_net_income_krw": 48866695471,
+    "current_ytd_net_income_krw": 141494970838,
+    "previous_ytd_net_income_krw": 59085045548,
     "equity_start_krw": 4065013253023,
-    "equity_end_krw": 4328336791884,
-    "roe_ttm_pct_diagnostic": 3.536,
-    "cfo_ttm_krw": 439312831863,
+    "equity_end_krw": 4236749893731,
+    "roe_ttm_pct_diagnostic": 3.228,
+    "cfo_ttm_krw": 378016248036,
     "prior_fy_cfo_krw": 355039451553,
-    "current_ytd_cfo_krw": 213869754217,
-    "previous_ytd_cfo_krw": 129596373907,
+    "current_ytd_cfo_krw": 274426235152,
+    "previous_ytd_cfo_krw": 251449438669,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T11:03:55+00:00"
+      "2026-11-30T05:20:06+00:00"
     ],
     "ISU_NM": "코오롱인더",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "120240": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 17041031328,
+    "ttm_net_income_krw": 16942140590,
     "prior_fy_net_income_krw": 13549080816,
-    "current_ytd_net_income_krw": 8447188609,
-    "previous_ytd_net_income_krw": 4955238097,
+    "current_ytd_net_income_krw": 11587210545,
+    "previous_ytd_net_income_krw": 8194150771,
     "equity_start_krw": 183636363420,
-    "equity_end_krw": 188708823417,
-    "roe_ttm_pct_diagnostic": 9.153,
-    "cfo_ttm_krw": 15951090151,
+    "equity_end_krw": 191865113910,
+    "roe_ttm_pct_diagnostic": 9.024,
+    "cfo_ttm_krw": 16641079830,
     "prior_fy_cfo_krw": 9969053860,
-    "current_ytd_cfo_krw": 9042151636,
-    "previous_ytd_cfo_krw": 3060115345,
+    "current_ytd_cfo_krw": 13883447036,
+    "previous_ytd_cfo_krw": 7211421066,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "OFS",
-      "2026-11-03T11:04:06+00:00"
+      "2026-11-30T05:20:18+00:00"
     ],
     "ISU_NM": "대정화금",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "121440": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 15692264298,
+    "ttm_net_income_krw": 14430689938,
     "prior_fy_net_income_krw": 24066257913,
-    "current_ytd_net_income_krw": 10840709651,
-    "previous_ytd_net_income_krw": 19214703266,
+    "current_ytd_net_income_krw": 17633092199,
+    "previous_ytd_net_income_krw": 27268660174,
     "equity_start_krw": 750103806957,
-    "equity_end_krw": 751212992210,
-    "roe_ttm_pct_diagnostic": 2.09,
-    "cfo_ttm_krw": 22839757506,
+    "equity_end_krw": 758051609999,
+    "roe_ttm_pct_diagnostic": 1.914,
+    "cfo_ttm_krw": 14924846885,
     "prior_fy_cfo_krw": 10017162943,
-    "current_ytd_cfo_krw": 1891762292,
-    "previous_ytd_cfo_krw": -10930832271,
+    "current_ytd_cfo_krw": 7762727614,
+    "previous_ytd_cfo_krw": 2855043672,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T11:04:12+00:00"
+      "2026-11-30T05:20:24+00:00"
     ],
     "ISU_NM": "골프존홀딩스",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "121600": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 15377664238,
+    "ttm_net_income_krw": 15698467817,
     "prior_fy_net_income_krw": 1634979902,
-    "current_ytd_net_income_krw": 12549263203,
-    "previous_ytd_net_income_krw": -1193421133,
+    "current_ytd_net_income_krw": 14485215711,
+    "previous_ytd_net_income_krw": 421727796,
     "equity_start_krw": 247341171951,
-    "equity_end_krw": 265478848942,
-    "roe_ttm_pct_diagnostic": 5.997,
-    "cfo_ttm_krw": 27900651375,
+    "equity_end_krw": 254095479810,
+    "roe_ttm_pct_diagnostic": 6.261,
+    "cfo_ttm_krw": 20213059331,
     "prior_fy_cfo_krw": 16753922734,
-    "current_ytd_cfo_krw": 9672254982,
-    "previous_ytd_cfo_krw": -1474473659,
+    "current_ytd_cfo_krw": 8645491167,
+    "previous_ytd_cfo_krw": 5186354570,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T11:04:20+00:00"
+      "2026-11-30T05:20:32+00:00"
     ],
     "ISU_NM": "나노신소재",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "121800": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": -48632120128,
+    "ttm_net_income_krw": -89296598453,
     "prior_fy_net_income_krw": 8649437293,
-    "current_ytd_net_income_krw": -42837962701,
-    "previous_ytd_net_income_krw": 14443594720,
+    "current_ytd_net_income_krw": -57307145491,
+    "previous_ytd_net_income_krw": 40638890255,
     "equity_start_krw": 644626607897,
-    "equity_end_krw": 601761085511,
-    "roe_ttm_pct_diagnostic": -7.804,
-    "cfo_ttm_krw": -3318636546,
+    "equity_end_krw": 587023273875,
+    "roe_ttm_pct_diagnostic": -14.5,
+    "cfo_ttm_krw": -5221829372,
     "prior_fy_cfo_krw": -9673483814,
-    "current_ytd_cfo_krw": -1017118029,
-    "previous_ytd_cfo_krw": -7371965297,
+    "current_ytd_cfo_krw": -4580850834,
+    "previous_ytd_cfo_krw": -9032505276,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-03T11:04:30+00:00"
+      "2026-11-30T05:20:42+00:00"
     ],
     "ISU_NM": "비덴트",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "122640": {
     "status": "COMPLETE",
@@ -31201,29 +31201,29 @@
   },
   "039340": {
     "status": "COMPLETE",
-    "ttm_net_income_krw": 5569203696,
+    "ttm_net_income_krw": 5808873358,
     "prior_fy_net_income_krw": 2790796028,
-    "current_ytd_net_income_krw": 5793463930,
-    "previous_ytd_net_income_krw": 3015056262,
+    "current_ytd_net_income_krw": 6293812942,
+    "previous_ytd_net_income_krw": 3275735612,
     "equity_start_krw": 147810166493,
-    "equity_end_krw": 149468923989,
-    "roe_ttm_pct_diagnostic": 3.747,
-    "cfo_ttm_krw": 13039527787,
+    "equity_end_krw": 150138719926,
+    "roe_ttm_pct_diagnostic": 3.899,
+    "cfo_ttm_krw": 10180193336,
     "prior_fy_cfo_krw": 4629520514,
-    "current_ytd_cfo_krw": 11160173100,
-    "previous_ytd_cfo_krw": 2750165827,
+    "current_ytd_cfo_krw": 8927908350,
+    "previous_ytd_cfo_krw": 3377235528,
     "cfo_source_basis": "CF_YTD_amount",
     "cfo_missing_reason": null,
     "formula": "FY_prior + current_YTD - previous_YTD",
     "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
     "identity": [
       "2026",
-      "11012",
+      "11014",
       "CFS",
-      "2026-11-08T22:26:42+00:00"
+      "2026-12-07T02:40:14+00:00"
     ],
     "ISU_NM": "한국경제TV",
-    "period": "2026_H1"
+    "period": "2026_Q3"
   },
   "109610": {
     "status": "COMPLETE",
@@ -31509,6 +31509,214 @@
       "2026-11-30T04:46:26+00:00"
     ],
     "ISU_NM": "동양고속",
+    "period": "2026_Q3"
+  },
+  "009580": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": -97069888210,
+    "prior_fy_net_income_krw": -33085743414,
+    "current_ytd_net_income_krw": -79874337568,
+    "previous_ytd_net_income_krw": -15890192772,
+    "equity_start_krw": 606780444279,
+    "equity_end_krw": 518850451599,
+    "roe_ttm_pct_diagnostic": -17.247,
+    "cfo_ttm_krw": 82419419638,
+    "prior_fy_cfo_krw": -21566410129,
+    "current_ytd_cfo_krw": 75826687008,
+    "previous_ytd_cfo_krw": -28159142759,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:33:19+00:00"
+    ],
+    "ISU_NM": "무림P&P",
+    "period": "2026_Q3"
+  },
+  "012200": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": -39015682230,
+    "prior_fy_net_income_krw": -36868256421,
+    "current_ytd_net_income_krw": -7928395771,
+    "previous_ytd_net_income_krw": -5780969962,
+    "equity_start_krw": 20805078129,
+    "equity_end_krw": 36859077223,
+    "roe_ttm_pct_diagnostic": -135.32,
+    "cfo_ttm_krw": -24533209637,
+    "prior_fy_cfo_krw": -20603192143,
+    "current_ytd_cfo_krw": -23141716364,
+    "previous_ytd_cfo_krw": -19211698870,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:33:42+00:00"
+    ],
+    "ISU_NM": "계양전기",
+    "period": "2026_Q3"
+  },
+  "040300": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": -9812597907,
+    "prior_fy_net_income_krw": -14187613193,
+    "current_ytd_net_income_krw": -7241701802,
+    "previous_ytd_net_income_krw": -11616717088,
+    "equity_start_krw": 230446791526,
+    "equity_end_krw": 223125853950,
+    "roe_ttm_pct_diagnostic": -4.327,
+    "cfo_ttm_krw": 1041806158,
+    "prior_fy_cfo_krw": -4701106367,
+    "current_ytd_cfo_krw": -975592299,
+    "previous_ytd_cfo_krw": -6718504824,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "OFS",
+      "2026-12-07T02:40:24+00:00"
+    ],
+    "ISU_NM": "YTN",
+    "period": "2026_Q3"
+  },
+  "042500": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": 10351138261,
+    "prior_fy_net_income_krw": 10902152980,
+    "current_ytd_net_income_krw": 8354216275,
+    "previous_ytd_net_income_krw": 8905230994,
+    "equity_start_krw": 119028949932,
+    "equity_end_krw": 128118326143,
+    "roe_ttm_pct_diagnostic": 8.376,
+    "cfo_ttm_krw": 6167792568,
+    "prior_fy_cfo_krw": -9339572217,
+    "current_ytd_cfo_krw": 9292423614,
+    "previous_ytd_cfo_krw": -6214941171,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:40:32+00:00"
+    ],
+    "ISU_NM": "링네트",
+    "period": "2026_Q3"
+  },
+  "052460": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": 7151074004,
+    "prior_fy_net_income_krw": 10143990865,
+    "current_ytd_net_income_krw": -1037716543,
+    "previous_ytd_net_income_krw": 1955200318,
+    "equity_start_krw": 46778196760,
+    "equity_end_krw": 44224695528,
+    "roe_ttm_pct_diagnostic": 15.716,
+    "cfo_ttm_krw": 23451090987,
+    "prior_fy_cfo_krw": 6652652001,
+    "current_ytd_cfo_krw": 16970743052,
+    "previous_ytd_cfo_krw": 172304066,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:41:09+00:00"
+    ],
+    "ISU_NM": "아이크래프트",
+    "period": "2026_Q3"
+  },
+  "059210": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": 10796772332,
+    "prior_fy_net_income_krw": 10771544169,
+    "current_ytd_net_income_krw": 9245165681,
+    "previous_ytd_net_income_krw": 9219937518,
+    "equity_start_krw": 124873491405,
+    "equity_end_krw": 126876435527,
+    "roe_ttm_pct_diagnostic": 8.577,
+    "cfo_ttm_krw": 19553344918,
+    "prior_fy_cfo_krw": 19832876154,
+    "current_ytd_cfo_krw": 9179078248,
+    "previous_ytd_cfo_krw": 9458609484,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:42:19+00:00"
+    ],
+    "ISU_NM": "메타바이오메드",
+    "period": "2026_Q3"
+  },
+  "115440": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": -2836483149,
+    "prior_fy_net_income_krw": 3666403847,
+    "current_ytd_net_income_krw": -3279186190,
+    "previous_ytd_net_income_krw": 3223700806,
+    "equity_start_krw": 99934405073,
+    "equity_end_krw": 99274577933,
+    "roe_ttm_pct_diagnostic": -2.848,
+    "cfo_ttm_krw": -6634127205,
+    "prior_fy_cfo_krw": 16639217821,
+    "current_ytd_cfo_krw": -7535757640,
+    "previous_ytd_cfo_krw": 15737587386,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:48:29+00:00"
+    ],
+    "ISU_NM": "우리넷",
+    "period": "2026_Q3"
+  },
+  "122450": {
+    "status": "COMPLETE",
+    "ttm_net_income_krw": 22170797124,
+    "prior_fy_net_income_krw": 25555907008,
+    "current_ytd_net_income_krw": 27112426562,
+    "previous_ytd_net_income_krw": 30497536446,
+    "equity_start_krw": 485850432174,
+    "equity_end_krw": 514384142838,
+    "roe_ttm_pct_diagnostic": 4.433,
+    "cfo_ttm_krw": 83934431417,
+    "prior_fy_cfo_krw": 71978777255,
+    "current_ytd_cfo_krw": 43420291924,
+    "previous_ytd_cfo_krw": 31464637762,
+    "cfo_source_basis": "CF_YTD_amount",
+    "cfo_missing_reason": null,
+    "formula": "FY_prior + current_YTD - previous_YTD",
+    "caveat": "CFS total profit and total equity; attributable earnings/equity and financial-sector rules not validated.",
+    "identity": [
+      "2026",
+      "11014",
+      "CFS",
+      "2026-12-07T02:48:42+00:00"
+    ],
+    "ISU_NM": "KX",
     "period": "2026_Q3"
   }
 }
