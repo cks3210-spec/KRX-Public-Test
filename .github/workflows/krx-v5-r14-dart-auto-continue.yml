@@ -3,13 +3,14 @@ name: KRX v5 R14 OpenDART Auto Continue
   workflow_dispatch:
     inputs:
       mode:
-        description: 'inventory = read-only; refresh = new filing archive; repair_annual = manual gap repair; collect = legacy manual collection'
+        description: 'inventory = read-only; refresh = new filing archive; rebuild_saved = saved receipts only (zero API); repair_annual = manual gap repair; collect = legacy manual collection'
         type: choice
         required: true
         default: inventory
         options:
           - inventory
           - refresh
+          - rebuild_saved
           - repair_annual
           - collect
   workflow_run:
@@ -25,7 +26,7 @@ concurrency:
 jobs:
   refresh:
     name: Incremental official filing receipt and raw archive refresh
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'refresh') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'refresh' || inputs.mode == 'rebuild_saved')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -46,8 +47,10 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
       - name: Archive only new or corrected periodic filings with receipt validation
         env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          DART_API_KEY: ${{ inputs.mode != 'rebuild_saved' && secrets.DART_API_KEY || '' }}
+          OPENDART_API_KEY: ''
           PROMOTION_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          R14_REFRESH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'refresh' }}
         run: |
           set -euo pipefail
           cat > /tmp/krx_filing_refresh.py <<'PYTHON'
@@ -157,6 +160,9 @@ jobs:
                       row['thstrm_amount']=row.get('thstrm_add_amount')
                   rows.append(row)
               parsed=m.parse({'status':'000','list':rows},e['period'],basis)
+              # Diagnostic key order must not depend on API JSON insertion order.
+              if parsed.get('status')=='EMPTY_ACCOUNTS':
+                  parsed['sample_fields']=sorted(rows[0])[:16] if rows else []
               parsed.update(amount_basis='ANNUAL' if e['period']=='annual' else 'CUMULATIVE_INTERIM_IS_CIS',receipt=e['receipt'],corp_code=e['corp_code'],year=e['year'],point_in_time_verified=False)
               return parsed
           
@@ -260,6 +266,18 @@ jobs:
                       report['state']='SKIPPED_NO_NEW_VERIFIED_PROMOTION';log();return
               state=read(STATE) if STATE.exists() else {'schema':1,'receipts':{},'scanned_through':None,'last_attempt_market_date':None}
               if state.get('schema')!=1 or not isinstance(state.get('receipts'),dict): raise ValueError('INVALID_REFRESH_STATE')
+              if os.getenv('R14_REFRESH_MODE')=='rebuild_saved':
+                  # Never scan, authenticate or query DART in this mode. A fully persisted
+                  # checkpoint and matching promoted market date are mandatory.
+                  if state.get('last_attempt_market_date')!=day or state.get('last_error')!='':
+                      raise ValueError('REBUILD_REQUIRES_SUCCESSFUL_SAME_DATE_CHECKPOINT')
+                  market=(ROOT/'data/latest.csv').read_bytes().replace(b'\r\n',b'\n')
+                  saved=(ROOT/'data/v5_official_market_archive'/f'{day}.csv').read_bytes().replace(b'\r\n',b'\n')
+                  if market!=saved:raise ValueError('REBUILD_MARKET_ARCHIVE_MISMATCH')
+                  financial=read(F/'status.json');cache=read(F/'dart_financial_cache.json')
+                  if financial.get('market_date')!=day or financial.get('official_market_date')!=day or financial.get('cache_records')!=len(cache):
+                      raise ValueError('REBUILD_FINANCIAL_SNAPSHOT_NOT_SYNCHRONIZED')
+                  report.update(state='SKIPPED_ALREADY_PROCESSED_MARKET_DATE',rebuild_saved_only=True,checkpoint_persisted=True);log();return
               if state.get('last_attempt_market_date')==day:
                   report['state']='SKIPPED_ALREADY_PROCESSED_MARKET_DATE';log();return
               cutoff=date(day)
@@ -395,22 +413,50 @@ jobs:
                   if key not in latest or rec>latest[key]['receipt']: latest[key]=e
               return latest
           
+          def normalization_relation(recalc,stored,raw):
+              if not isinstance(recalc,dict) or not isinstance(stored,dict):return 'MISMATCH'
+              if recalc==stored:return 'EXACT'
+              # Old EMPTY_ACCOUNTS sample_fields was list(first_row)[:16]. JSON archive
+              # sort_keys=True changes the order/subset. Never exempt financial fields.
+              if recalc.get('status')!='EMPTY_ACCOUNTS' or stored.get('status')!='EMPTY_ACCOUNTS':return 'MISMATCH'
+              if recalc.get('accounts') or stored.get('accounts'):return 'MISMATCH'
+              if {k:v for k,v in recalc.items() if k!='sample_fields'}!={k:v for k,v in stored.items() if k!='sample_fields'}:return 'MISMATCH'
+              rows=raw.get('list')
+              if not isinstance(rows,list) or not rows or not isinstance(rows[0],dict):return 'MISMATCH'
+              keys=set(rows[0])
+              if recalc.get('report')!='annual' and rows[0].get('sj_div') in ('IS','CIS'):keys.add('thstrm_amount')
+              size=min(16,len(keys))
+              for obj in (recalc,stored):
+                  fields=obj.get('sample_fields')
+                  if not isinstance(fields,list) or len(fields)!=size or not all(isinstance(f,str) for f in fields):return 'MISMATCH'
+                  if len(set(fields))!=size or not set(fields)<=keys:return 'MISMATCH'
+              return 'EMPTY_DIAGNOSTIC_ONLY'
+
           def archived(e,m,refresh,day):
               rec=e['receipt']
               if rec[:8]>day: return None,'FILING_AFTER_MARKET_DATE'
               if e.get('state')!='ARCHIVED': return None,'LATEST_RECEIPT_NOT_ARCHIVED'
               rel=e.get('archive','')
               allowed={str((STORE/'raw'/f'{rec}_{b}.json.gz').relative_to(ROOT)):b for b in ('CFS','OFS')}
-              if rel not in allowed: raise ValueError('UNEXPECTED_ARCHIVE_PATH '+rec)
+              # Reject the affected receipt, not the whole market. The original state,
+              # archive and hash remain unchanged. No older receipt may substitute.
+              def hold(reason):
+                  print('R14_RECEIPT_WITHHELD',rec,reason)
+                  return None,reason
+              if rel not in allowed:return hold('HOLD_ARCHIVE_PATH')
               p=ROOT/rel;basis=allowed[rel]
-              if not p.is_file() or digest(p)!=e.get('sha256'): raise ValueError('ARCHIVE_HASH_MISMATCH '+rec)
-              with gzip.open(p,'rt',encoding='utf-8') as fp: obj=json.load(fp)
-              if not isinstance(obj,dict) or any(obj.get(k)!=e[k] for k in ('receipt','corp_code','year','period')) or obj.get('source')!='OpenDART fnlttSinglAcntAll': raise ValueError('ARCHIVE_IDENTITY_MISMATCH '+rec)
+              if not p.is_file() or digest(p)!=e.get('sha256'):return hold('HOLD_ARCHIVE_HASH_MISMATCH')
+              try:
+                  with gzip.open(p,'rt',encoding='utf-8') as fp: obj=json.load(fp)
+              except (OSError,EOFError,UnicodeError,json.JSONDecodeError):return hold('HOLD_ARCHIVE_DECODE')
+              if not isinstance(obj,dict) or any(obj.get(k)!=e[k] for k in ('receipt','corp_code','year','period')) or obj.get('source')!='OpenDART fnlttSinglAcntAll':return hold('HOLD_ARCHIVE_IDENTITY_MISMATCH')
               raw=obj.get('raw')
-              if not isinstance(raw,dict) or raw.get('status')!='000' or not refresh.checked_rows(raw,e,basis): raise ValueError('RAW_RECEIPT_MISMATCH '+rec)
+              if not isinstance(raw,dict) or raw.get('status')!='000' or not refresh.checked_rows(raw,e,basis):return hold('HOLD_RAW_RECEIPT_MISMATCH')
               recalc=refresh.normalize(m,raw,e,basis)
-              if recalc!=obj.get('normalized'): raise ValueError('NORMALIZED_ARCHIVE_MISMATCH '+rec)
-              if not accounts(recalc): return None,'NO_SUPPORTED_ACCOUNTS'
+              relation=normalization_relation(recalc,obj.get('normalized'),raw)
+              if relation=='MISMATCH':return hold('HOLD_NORMALIZED_ARCHIVE_MISMATCH')
+              if relation=='EMPTY_DIAGNOSTIC_ONLY':return hold('NO_SUPPORTED_ACCOUNTS_DIAGNOSTIC_ORDER_ONLY')
+              if not accounts(recalc):return None,'NO_SUPPORTED_ACCOUNTS'
               return recalc,'VERIFIED_ARCHIVE'
           
           def annual_decision(old,new,e):
@@ -449,7 +495,8 @@ jobs:
                   if new is None:
                       decisions[key]={**meta,'result':result};continue
                   basis='ANNUAL' if period=='annual' else 'CUMULATIVE_INTERIM_IS_CIS'
-                  if new.get('amount_basis')!=basis: raise ValueError('AMOUNT_BASIS_MISMATCH '+key)
+                  if new.get('amount_basis')!=basis:
+                      decisions[key]={**meta,'result':'HOLD_AMOUNT_BASIS_MISMATCH'};continue
                   inputs[key]={**meta,'fs_div':new['fs_div'],'accounts':accounts(new),'amount_basis':basis,'archive':e['archive'],'sha256':e['sha256'],'point_in_time_verified':False}
                   if period!='annual': result='LINK_CUMULATIVE_ONLY'
                   elif year!=int(day[:4])-1: result='LINK_HISTORICAL_ANNUAL_ONLY'
@@ -525,7 +572,7 @@ jobs:
                   ttm=strict_ttm(inputs,day)
                   view={'schema':1,'market_date':day,'inputs':inputs,'strict_ttm':ttm,'decisions':decisions,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'legacy_ttm_cumulative_verified':False}
                   atomic(LINK,jsonbytes(view))
-                  report={'state':'ANALYSIS_LINK_PERSISTED','market_date':day,'api_calls':0,'annual_cache_records_changed':len(changed),'previous_annual_versions_preserved':len(revisions),'receipt_bound_inputs':len(inputs),'strict_ttm_rows':len(ttm),'decisions':dict(Counter(v['result'] for v in decisions.values())),'cache_records_before':len(cache),'cache_records_after':len(proposed),'legacy_quarter_cache_modified':False,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
+                  report={'state':'ANALYSIS_LINK_PERSISTED','market_date':day,'api_calls':0,'annual_cache_records_changed':len(changed),'previous_annual_versions_preserved':len(revisions),'receipt_bound_inputs':len(inputs),'strict_ttm_rows':len(ttm),'decisions':dict(Counter(v['result'] for v in decisions.values())),'withheld_archive_integrity_rows':sum(v['result'].startswith(('HOLD_ARCHIVE_','HOLD_RAW_RECEIPT_','HOLD_NORMALIZED_ARCHIVE_','HOLD_AMOUNT_BASIS_')) for v in decisions.values()),'empty_diagnostic_order_rows':sum(v['result']=='NO_SUPPORTED_ACCOUNTS_DIAGNOSTIC_ORDER_ONLY' for v in decisions.values()),'cache_records_before':len(cache),'cache_records_after':len(proposed),'legacy_quarter_cache_modified':False,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
                   atomic(OUT/'analysis_link_status.json',jsonbytes(report))
                   files=[str(p.relative_to(ROOT)) for p in (CACHE,STATUS,INDEX,LINK)]
                   history=STORE/'previous_annual'
