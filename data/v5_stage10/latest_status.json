@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
-  "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261204",
-  "expected_market_date": "20261204",
-  "evaluation_date_kst": "20261207",
-  "generated_kst": "2026-12-07T23:15:28.542852+09:00",
-  "source_commit": "0fef370e4431b0700148b8c2a6705b077ab88ec1",
-  "run_id": "47839649710",
+  "state": "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY",
+  "market_date": "20261207",
+  "expected_market_date": "20261207",
+  "evaluation_date_kst": "20261208",
+  "generated_kst": "2026-12-08T17:38:26.065951+09:00",
+  "source_commit": "cc0bee48c8fe2fd383d65aced3fdb8001471f4b3",
+  "run_id": "48021449252",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -15,38 +15,9 @@
   "financial_api_calls": 0,
   "intraday_prices_verified": false,
   "blockers": [
-    "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
-    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization"
+    "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY"
   ],
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
-  ],
-  "full_research_run_id": "47838284351",
-  "full_research_status_sha256": "72aac99225eb1b0939793e178e75361df0c8bd4f5b27e6729ff6bd58861de2dd",
-  "market_rows": 2772,
-  "research_grade_counts": {
-    "B": 10,
-    "A": 6
-  },
-  "same_date_complete_kis": true,
-  "share_evidence": {
-    "planned_tasks": 136,
-    "cached_tasks": 9,
-    "pending_tasks": 127,
-    "cached_positive_evidence_tasks": 9,
-    "cached_no_weighted_rows_tasks": 0,
-    "retry_cooldown_tasks": 0,
-    "stocks_all_planned_tasks_cached": 0,
-    "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 21,
-      "EXCLUDED_MARKET_CAP": 1475,
-      "HOLD_FILING_RECEIPT_MISSING": 1157,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
-      "HOLD_DISCLOSURE_OR_IDENTITY": 27,
-      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 26,
-      "HOLD_CORP_OR_BASIS_MISSING": 9
-    },
-    "share_counts_independently_verified": false,
-    "financial_api_calls": 0
-  }
+  ]
 }
