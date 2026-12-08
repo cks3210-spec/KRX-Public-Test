@@ -99,10 +99,10 @@ jobs:
                   if not isinstance(result,dict): raise ValueError('BAD_API_RESPONSE')
                   return result
           
-          def scan(api,start,end,corp=None):
+          def scan_once(api,start,end,corp=None,order='date',direction='asc'):
               out={};expected=None;total_count=None;page=1
               while True:
-                  params={'bgn_de':start,'end_de':end,'pblntf_ty':'A','last_reprt_at':'N','page_count':'100','page_no':str(page),'sort':'date','sort_mth':'asc'}
+                  params={'bgn_de':start,'end_de':end,'pblntf_ty':'A','last_reprt_at':'N','page_count':'100','page_no':str(page),'sort':order,'sort_mth':direction}
                   if corp: params['corp_code']=corp
                   d=api.call('list.json',params)
                   status=str(d.get('status'))
@@ -115,13 +115,31 @@ jobs:
                   if api.calls+pages-page>MAX_CALLS-2: raise RuntimeError('LIST_BUDGET_EXHAUSTED')
                   for r in rows:
                       rec=str(r.get('rcept_no',''));day=str(r.get('rcept_dt',''))
-                      if not re.fullmatch(r'\d{14}',rec) or not re.fullmatch(r'\d{8}',day) or rec[:8]!=day or not start<=day<=end or rec in out: raise ValueError('INVALID_OR_DUPLICATE_FILING')
+                      # Never advance the cursor on an invalid or incomplete page. Log only sanitized identifiers.
+                      reason= ('INVALID_RECEIPT_NUMBER' if not re.fullmatch(r'\d{14}',rec) else
+                               'INVALID_FILING_DATE' if not re.fullmatch(r'\d{8}',day) else
+                               'RECEIPT_DATE_MISMATCH' if rec[:8]!=day else
+                               'FILING_OUTSIDE_REQUEST_RANGE' if not start<=day<=end else
+                               'DUPLICATE_IDENTICAL_FILING' if rec in out and out[rec]==r else
+                               'DUPLICATE_CONFLICTING_FILING' if rec in out else '')
+                      if reason:
+                          print('R14_LIST_VALIDATION',reason,'range',start,end,'page',page,'receipt',rec if re.fullmatch(r'\d{14}',rec) else 'INVALID','date',day if re.fullmatch(r'\d{8}',day) else 'INVALID')
+                          raise ValueError(reason)
                       if corp and str(r.get('corp_code',''))!=corp: raise ValueError('CANDIDATE_LIST_IDENTITY_MISMATCH')
                       out[rec]=r
                   if page==pages: break
                   page+=1
               if len(out)!=total_count: raise ValueError('INCOMPLETE_FILING_LIST')
               return out
+
+          def scan(api,start,end,corp=None):
+              try:return scan_once(api,start,end,corp)
+              except ValueError as exc:
+                  # Pagination can repeat a receipt at a sort boundary. One alternative
+                  # ordering only; never merge incomplete pages or skip conflicting rows.
+                  if str(exc) not in ('DUPLICATE_IDENTICAL_FILING','DUPLICATE_CONFLICTING_FILING','LIST_CHANGED_DURING_SCAN','INCOMPLETE_FILING_LIST') or api.calls>=MAX_CALLS-2:raise
+                  print('R14_LIST_RETRY_ALTERNATE_SORT',start,end,str(exc))
+                  return scan_once(api,start,end,corp,order='crp',direction='desc')
           
           def add_events(state,events,codes,mapping):
               for rec,r in sorted(events.items()):
@@ -269,15 +287,15 @@ jobs:
               if os.getenv('R14_REFRESH_MODE')=='rebuild_saved':
                   # Never scan, authenticate or query DART in this mode. A fully persisted
                   # checkpoint and matching promoted market date are mandatory.
-                  if state.get('last_attempt_market_date')!=day or state.get('last_error')!='':
-                      raise ValueError('REBUILD_REQUIRES_SUCCESSFUL_SAME_DATE_CHECKPOINT')
+                  if state.get('last_attempt_market_date')!=day or not isinstance(state.get('last_error'),str):
+                      raise ValueError('REBUILD_REQUIRES_PERSISTED_SAME_DATE_CHECKPOINT')
                   market=(ROOT/'data/latest.csv').read_bytes().replace(b'\r\n',b'\n')
                   saved=(ROOT/'data/v5_official_market_archive'/f'{day}.csv').read_bytes().replace(b'\r\n',b'\n')
                   if market!=saved:raise ValueError('REBUILD_MARKET_ARCHIVE_MISMATCH')
                   financial=read(F/'status.json');cache=read(F/'dart_financial_cache.json')
                   if financial.get('market_date')!=day or financial.get('official_market_date')!=day or financial.get('cache_records')!=len(cache):
                       raise ValueError('REBUILD_FINANCIAL_SNAPSHOT_NOT_SYNCHRONIZED')
-                  report.update(state='SKIPPED_ALREADY_PROCESSED_MARKET_DATE',rebuild_saved_only=True,checkpoint_persisted=True);log();return
+                  report.update(state='SKIPPED_ALREADY_PROCESSED_MARKET_DATE',rebuild_saved_only=True,checkpoint_persisted=True,filing_inventory_complete=state.get('scanned_through')==day and not state.get('last_error'),filing_refresh_error=bool(state.get('last_error')));log();return
               if state.get('last_attempt_market_date')==day:
                   report['state']='SKIPPED_ALREADY_PROCESSED_MARKET_DATE';log();return
               cutoff=date(day)
@@ -342,9 +360,11 @@ jobs:
               if paths:
                   git('commit','-m','R14: persist incremental filing receipts and exact-source financial archives')
                   # Rebase unrelated concurrent commits; do not force or resolve overlapping edits automatically.
-                  git('fetch','origin','main');git('rebase','origin/main');git('push','origin','HEAD:main')
+                  result=git('rev-parse','HEAD');base=git('rev-parse','HEAD^')
+                  if subprocess.run(['bash','scripts/v5_full_safe_publish.sh',base,result,day,'filing']).returncode:raise ValueError('FILING_CHECKPOINT_PUBLISH_FAILED')
               report['checkpoint_persisted']=True;log()
-              if error: raise SystemExit('FILING_REFRESH_BLOCKED: '+error)
+              if error: print('FILING_REFRESH_INCOMPLETE_RESEARCH_ONLY',type(error).__name__)
+              # Checkpoint already persisted. Offline research may continue; missing inventory stays unverified.
           
           if __name__=='__main__': main()
           PYTHON
@@ -533,8 +553,9 @@ jobs:
           def main():
               OUT.mkdir(parents=True,exist_ok=True)
               previous=read(OUT/'status.json')
-              if previous.get('state') not in ('FILING_REFRESH_CHECKPOINT','SKIPPED_ALREADY_PROCESSED_MARKET_DATE'):
+              if previous.get('state') not in ('FILING_REFRESH_CHECKPOINT','FILING_REFRESH_BLOCKED_CHECKPOINT','SKIPPED_ALREADY_PROCESSED_MARKET_DATE'):
                   print('R14_ANALYSIS_LINK_SKIPPED',previous.get('state'));return
+              if previous.get('state')=='FILING_REFRESH_BLOCKED_CHECKPOINT' and previous.get('checkpoint_persisted') is not True:raise ValueError('REFRESH_CHECKPOINT_NOT_PERSISTED')
               spec=importlib.util.spec_from_file_location('refresh_existing','/tmp/krx_filing_refresh.py');r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
               spec=importlib.util.spec_from_file_location('r14_n',ROOT/'scripts/krx_v5_r14_financial_pipeline_n.py');n=importlib.util.module_from_spec(spec);spec.loader.exec_module(n);m=n.m
               scripts=[ROOT/'scripts/krx_v5_r14_financial_pipeline_n.py',ROOT/'scripts/krx_v5_r14_dart_incremental_m.py']
@@ -552,6 +573,12 @@ jobs:
                   if state.get('schema')!=1 or not isinstance(state.get('receipts'),dict): raise ValueError('INVALID_REFRESH_STATE')
                   protected={str(p):digest(p) for p in (MAP,EVIDENCE,STORE/'state.json')}
                   proposed,decisions,inputs,revisions=plan(cache,state,mapping,codes,day,m,r)
+                  inventory_complete=state.get('scanned_through')==day and not state.get('last_error')
+                  if not inventory_complete:
+                      # Incomplete inventory: use saved inputs for research but do not update canonical cache.
+                      proposed=dict(cache);revisions={}
+                      for v in decisions.values():
+                          if v['result'].startswith('APPLY_'):v['result']='HOLD_CANONICAL_UPDATE_INCOMPLETE_INVENTORY'
                   changed=[k for k,v in proposed.items() if k not in cache or cache[k]!=v]
                   assert set(cache)<=set(proposed)
                   assert all(k.endswith(':annual') for k in changed)
@@ -570,9 +597,9 @@ jobs:
                   assert protected=={str(p):digest(p) for p in (MAP,EVIDENCE,STORE/'state.json')}
                   # This is an independent receipt-bound input view, not permission to mix quarterly amounts in legacy TTM.
                   ttm=strict_ttm(inputs,day)
-                  view={'schema':1,'market_date':day,'inputs':inputs,'strict_ttm':ttm,'decisions':decisions,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'legacy_ttm_cumulative_verified':False}
+                  view={'schema':1,'market_date':day,'inputs':inputs,'strict_ttm':ttm,'decisions':decisions,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'legacy_ttm_cumulative_verified':False,'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error'))}
                   atomic(LINK,jsonbytes(view))
-                  report={'state':'ANALYSIS_LINK_PERSISTED','market_date':day,'api_calls':0,'annual_cache_records_changed':len(changed),'previous_annual_versions_preserved':len(revisions),'receipt_bound_inputs':len(inputs),'strict_ttm_rows':len(ttm),'decisions':dict(Counter(v['result'] for v in decisions.values())),'withheld_archive_integrity_rows':sum(v['result'].startswith(('HOLD_ARCHIVE_','HOLD_RAW_RECEIPT_','HOLD_NORMALIZED_ARCHIVE_','HOLD_AMOUNT_BASIS_')) for v in decisions.values()),'empty_diagnostic_order_rows':sum(v['result']=='NO_SUPPORTED_ACCOUNTS_DIAGNOSTIC_ORDER_ONLY' for v in decisions.values()),'cache_records_before':len(cache),'cache_records_after':len(proposed),'legacy_quarter_cache_modified':False,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
+                  report={'state':'ANALYSIS_LINK_PERSISTED','market_date':day,'api_calls':0,'annual_cache_records_changed':len(changed),'previous_annual_versions_preserved':len(revisions),'receipt_bound_inputs':len(inputs),'strict_ttm_rows':len(ttm),'decisions':dict(Counter(v['result'] for v in decisions.values())),'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error')),'withheld_archive_integrity_rows':sum(v['result'].startswith(('HOLD_ARCHIVE_','HOLD_RAW_RECEIPT_','HOLD_NORMALIZED_ARCHIVE_','HOLD_AMOUNT_BASIS_')) for v in decisions.values()),'empty_diagnostic_order_rows':sum(v['result']=='NO_SUPPORTED_ACCOUNTS_DIAGNOSTIC_ORDER_ONLY' for v in decisions.values()),'cache_records_before':len(cache),'cache_records_after':len(proposed),'legacy_quarter_cache_modified':False,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
                   atomic(OUT/'analysis_link_status.json',jsonbytes(report))
                   files=[str(p.relative_to(ROOT)) for p in (CACHE,STATUS,INDEX,LINK)]
                   history=STORE/'previous_annual'
@@ -603,7 +630,7 @@ jobs:
           CACHE=F/'dart_financial_cache.json'; MAP=F/'corp_map.json'; STATUS=F/'status.json'; LINK=STORE/'analysis_link.json'; STATE=STORE/'state.json'
           GROWTH=ROOT/'data/v5_investment_r14_fundamental/dart_annual_comparatives.json'
           SCRIPT=ROOT/'scripts/krx_v5_r14_fundamental_growth_no_cross_20261117_c.py'
-          FIELDS=['market_date','code','market','corp_code','year','fs_div','annual_source','annual_receipt','annual_state','revenue_yoy_pct','owner_profit_yoy_pct','operating_profit_yoy_pct','operating_profit_source','annual_owner_roe_pct','operating_margin_pct','liabilities_to_owner_equity_pct','liabilities_to_total_equity_pct','ttm_owner_profit_krw','ttm_state','financial_disclosure_asof_verified','investment_authorized']
+          FIELDS=['market_date','code','market','corp_code','year','fs_div','annual_source','annual_receipt','annual_state','revenue_yoy_pct','owner_profit_yoy_pct','operating_profit_yoy_pct','operating_profit_source','annual_owner_roe_pct','operating_margin_pct','liabilities_to_owner_equity_pct','liabilities_to_total_equity_pct','ttm_owner_profit_krw','ttm_state','latest_interim_period','latest_interim_revenue_yoy_pct','latest_interim_operating_profit_yoy_pct','latest_interim_owner_profit_yoy_pct','latest_interim_growth_state','financial_disclosure_asof_verified','investment_authorized']
           OP_IDS={'dart_OperatingIncomeLoss','ifrs-full_ProfitLossFromOperatingActivities','ifrs_ProfitLossFromOperatingActivities'}
           EQ_IDS={'ifrs-full_Equity','ifrs_Equity'}
 
@@ -634,16 +661,36 @@ jobs:
               vs={m.number(r.get(field)) for r in rows if r.get('account_id') in ids and r.get('sj_div') in statements};vs.discard(None)
               return next(iter(vs)) if len(vs)==1 else None
 
-          def get_raw(entry,key,corp,year,day,refresh,m):
+          def get_raw(entry,key,corp,year,day,refresh,m,period='annual'):
               rec=entry.get('receipt','');basis=entry.get('fs_div');p=STORE/'raw'/f'{rec}_{basis}.json.gz'
-              if not re.fullmatch(r'\d{14}',rec) or rec[:8]>day or basis not in ('CFS','OFS') or entry.get('corp_code')!=corp or entry.get('year')!=year or entry.get('period')!='annual' or entry.get('amount_basis')!='ANNUAL':raise ValueError('BAD_LINKED_ANNUAL '+key)
+              if not re.fullmatch(r'\d{14}',rec) or rec[:8]>day or basis not in ('CFS','OFS') or entry.get('corp_code')!=corp or entry.get('year')!=year or entry.get('period')!=period or entry.get('amount_basis')!=('ANNUAL' if period=='annual' else 'CUMULATIVE_INTERIM_IS_CIS'):raise ValueError('BAD_LINKED_ANNUAL '+key)
               if entry.get('archive')!=str(p.relative_to(ROOT)) or digest(p)!=entry.get('sha256'):raise ValueError('BAD_ARCHIVE_HASH '+key)
               with gzip.open(p,'rt',encoding='utf-8') as f: obj=json.load(f)
-              e={'receipt':rec,'corp_code':corp,'year':year,'period':'annual'}
+              e={'receipt':rec,'corp_code':corp,'year':year,'period':period}
               if any(obj.get(k)!=v for k,v in e.items()) or obj.get('source')!='OpenDART fnlttSinglAcntAll' or obj.get('raw',{}).get('status')!='000' or not refresh.checked_rows(obj['raw'],e,basis):raise ValueError('BAD_ARCHIVE_IDENTITY '+key)
               normalized=refresh.normalize(m,obj['raw'],e,basis)
               if normalized!=obj.get('normalized') or normalized.get('accounts',{})!=entry.get('accounts'):raise ValueError('BAD_ARCHIVE_NORMALIZATION '+key)
               return obj['raw']['list']
+
+          def interim_growth(code,corp,day,inputs,refresh,m):
+              y=int(day[:4]);md=day[4:];period='q3' if md>='1115' else 'half' if md>='0814' else 'q1' if md>='0515' else ''
+              out={'latest_interim_period':str(y)+':'+period if period else '', 'latest_interim_revenue_yoy_pct':'','latest_interim_operating_profit_yoy_pct':'','latest_interim_owner_profit_yoy_pct':'','latest_interim_growth_state':'HOLD_INTERIM_PAIR_MISSING'}
+              if not period or not re.fullmatch(r'\d{8}',str(corp)):return out
+              keys=[f'{code}:{year}:{period}' for year in (y,y-1)]
+              entries=[inputs.get(k) for k in keys]
+              if not all(isinstance(e,dict) and e.get('corp_code')==corp and e.get('fs_div')=='CFS' and e.get('period')==period and e.get('amount_basis')=='CUMULATIVE_INTERIM_IS_CIS' for e in entries):return out
+              try:raw=[get_raw(e,k,corp,year,day,refresh,m,period) for e,k,year in zip(entries,keys,(y,y-1))]
+              except (OSError,ValueError,KeyError,TypeError,EOFError):
+                  out['latest_interim_growth_state']='HOLD_INTERIM_ARCHIVE_INTEGRITY';return out
+              def yoy(cur,prev):return round(100*(cur-prev)/prev,3) if type(cur) is int and type(prev) is int and prev>0 else ''
+              for k,account in [('revenue','revenue'),('owner_profit','profit')]:
+                  out['latest_interim_'+k+'_yoy_pct']=yoy(*(e['accounts'].get(account) for e in entries))
+              out['latest_interim_operating_profit_yoy_pct']=yoy(*(unique_amount(rows,OP_IDS,('IS','CIS'),'thstrm_add_amount',m) for rows in raw))
+              rev=out['latest_interim_revenue_yoy_pct'];op=out['latest_interim_operating_profit_yoy_pct'];profit=out['latest_interim_owner_profit_yoy_pct']
+              if rev!='' and op!='' and (rev<0 or op<0):out['latest_interim_growth_state']='REVIEW_REVENUE_OR_OPERATING_DECLINE'
+              elif rev!='' and op!='' and profit!='':out['latest_interim_growth_state']='POSITIVE_ALL_THREE_RESEARCH_ONLY' if min(rev,op,profit)>0 else 'REVIEW_FLAT_OR_PROFIT_DECLINE'
+              else:out['latest_interim_growth_state']='HOLD_INTERIM_ACCOUNT_OR_BASE_MISSING'
+              return out
 
           def metrics(day,rows,cache,mapping,link,state,legacy,growth,m,refresh,linker):
               year=int(day[:4])-1; latest=linker.latest_events(state); inputs=link['inputs'];strict=linker.strict_ttm(inputs,day)
@@ -675,6 +722,8 @@ jobs:
                       t=strict.get(code)
                       if t and receipt and t.get('receipts',[None])[0]==receipt and t.get('fs_div')==basis:
                           r.update(ttm_owner_profit_krw=t['ttm_profit'],ttm_state='RECEIPT_BOUND_CUMULATIVE_RESEARCH_ONLY')
+                  r.update(interim_growth(code,corp,day,inputs,refresh,m))
+                  counts[r['latest_interim_growth_state']]+=1
                   counts[r['annual_state']]+=1
                   for f in ('revenue_yoy_pct','owner_profit_yoy_pct','operating_profit_yoy_pct','annual_owner_roe_pct','operating_margin_pct','liabilities_to_owner_equity_pct','liabilities_to_total_equity_pct','ttm_owner_profit_krw'):
                       if r[f]!='':counts[f+'_available']+=1
@@ -813,7 +862,8 @@ jobs:
                   require(metric==upstream and metric['market_date']==link['market_date']==day and metric['market_rows']==rows and metric.get('legacy_ttm_used') is False,'METRICS_SNAPSHOT_CHANGED')
                   require(link.get('schema')==1 and state.get('schema')==1 and state.get('last_attempt_market_date')==day,'LINK_OR_REFRESH_STATE_MISMATCH')
                   require(all(x.get('investment_decisions_authorized') is False and x.get('final_buy_signals')==0 for x in (metric,link)),'UNEXPECTED_AUTHORIZATION')
-                  require(state.get('last_error')=='','FILING_REFRESH_BLOCKED')
+                  inventory_complete=state.get('scanned_through')==day and not state.get('last_error')
+                  require(link.get('filing_inventory_complete') is inventory_complete,'FILING_INVENTORY_FLAG_MISMATCH')
                   for p in (ROOT/'data/latest.csv',ROOT/'data/summary.json',F/'status.json',F/'dart_financial_cache.json',STORE/'analysis_link.json',STORE/'state.json',F/'corp_map.json'):
                       # Existing metrics record uses absolute paths or relative paths depending on runtime.
                       sh=metric.get('source_sha256',{});expected=sh.get(str(p),sh.get(str(p.relative_to(ROOT))))
@@ -824,7 +874,7 @@ jobs:
                   require(len(frozen)==f['candidate_count'] and len(excluded)==e['excluded_candidate_count'] and f['authorized_trade_decisions'] is False and e['investment_decisions_authorized'] is False,'CANDIDATE_POLICY_MISMATCH')
                   market_rows=engine.read_csv(ROOT/'data/latest.csv');require(len(market_rows)==rows and len({x['ISU_CD'] for x in market_rows})==rows,'MARKET_UNIVERSE_MISMATCH')
                   ready,holds,reasons,numeric=regrade(day,market_rows,read(F/'corp_map.json'),state,link,engine,refresh,linker,n.m,frozen,excluded)
-                  data=csvbytes(ready);hold_data=payload({'market_date':day,'holds':holds});report={'state':'CANDIDATE_RESEARCH_REGRADE_PERSISTED','market_date':day,'market_rows':rows,'numeric_market_rows':numeric,'unassessed_identifier_rows':rows-numeric,'research_ab_rows':len(ready),'new_research_ab_rows':sum(x['origin']=='NEW_RESEARCH' for x in ready),'grade_counts':dict(Counter(x['grade_research_only'] for x in ready)),'held_by_reason':reasons,'api_calls':0,'source_sha256':before,'queue_sha256':hashlib.sha256(data).hexdigest(),'hold_sha256':hashlib.sha256(hold_data).hexdigest(),'official_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'notes':['A/B research only, latest known receipt-bound values, not independently verified point-in-time filing values.','No legacy TTM, no official ratios, no buy prices. Existing grade engine owner-equity leverage is not total-equity debt ratio.','Empty queue is valid when no candidates satisfy evidence requirements.']}
+                  data=csvbytes(ready);hold_data=payload({'market_date':day,'holds':holds});report={'state':'CANDIDATE_RESEARCH_REGRADE_PERSISTED','market_date':day,'market_rows':rows,'numeric_market_rows':numeric,'unassessed_identifier_rows':rows-numeric,'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error')),'research_ab_rows':len(ready),'new_research_ab_rows':sum(x['origin']=='NEW_RESEARCH' for x in ready),'grade_counts':dict(Counter(x['grade_research_only'] for x in ready)),'held_by_reason':reasons,'api_calls':0,'source_sha256':before,'queue_sha256':hashlib.sha256(data).hexdigest(),'hold_sha256':hashlib.sha256(hold_data).hexdigest(),'official_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'notes':['A/B research only, latest known receipt-bound values, not independently verified point-in-time filing values.','No legacy TTM, no official ratios, no buy prices. Existing grade engine owner-equity leverage is not total-equity debt ratio.','Empty queue is valid when no candidates satisfy evidence requirements.']}
                   folder=TARGET/day/hashlib.sha256(payload(report)).hexdigest();report['queue_path']=str((folder/'official_ratio_review_queue.csv').relative_to(ROOT));report['hold_path']=str((folder/'held_reasons.json').relative_to(ROOT))
                   require(before=={str(p.relative_to(ROOT)):sha(p) for p in protected+[metric_csv]},'SOURCE_MUTATED')
                   write(folder/'official_ratio_review_queue.csv',data,True);write(folder/'held_reasons.json',hold_data,True);write(folder/'status.json',payload(report),True);write(TARGET/'latest_status.json',payload(report))
