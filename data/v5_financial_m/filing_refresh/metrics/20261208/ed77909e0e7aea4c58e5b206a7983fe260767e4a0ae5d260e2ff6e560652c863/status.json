@@ -1,0 +1,51 @@
+{
+  "api_calls": 0,
+  "cache_records": 5920,
+  "counts": {
+    "HOLD_INTERIM_ACCOUNT_OR_BASE_MISSING": 4,
+    "HOLD_INTERIM_PAIR_MISSING": 2746,
+    "IDENTITY_REVIEW": 187,
+    "LATEST_FILING_PENDING": 6,
+    "MISSING_OR_UNVERIFIED_ANNUAL": 26,
+    "OWNER_PAIR_PRESENT": 1865,
+    "PARTIAL_ANNUAL": 686,
+    "POSITIVE_ALL_THREE_RESEARCH_ONLY": 13,
+    "REVIEW_REVENUE_OR_OPERATING_DECLINE": 7,
+    "annual_owner_roe_pct_available": 1850,
+    "liabilities_to_owner_equity_pct_available": 2024,
+    "liabilities_to_total_equity_pct_available": 27,
+    "operating_margin_pct_available": 796,
+    "operating_profit_yoy_pct_available": 664,
+    "owner_profit_yoy_pct_available": 1235,
+    "revenue_yoy_pct_available": 2451,
+    "ttm_owner_profit_krw_available": 23
+  },
+  "csv_path": "data/v5_financial_m/filing_refresh/metrics/20261208/ed77909e0e7aea4c58e5b206a7983fe260767e4a0ae5d260e2ff6e560652c863/financial_metrics.csv",
+  "csv_sha256": "112e7f5bb681b14e4f8157aa708af5802811e60e14f0bb7ec9a83020bcac31e0",
+  "final_buy_signals": 0,
+  "financial_disclosure_asof_verified": false,
+  "investment_decisions_authorized": false,
+  "legacy_ttm_used": false,
+  "market_date": "20261208",
+  "market_rows": 2770,
+  "notes": [
+    "Owner-equity leverage is not total-equity debt ratio. Total-equity debt ratio requires receipt-bound source.",
+    "Legacy values are research-only; missing fields withheld. Only receipt-bound cumulative TTM is used.",
+    "Operating-profit legacy comparison requires matching revenue and owner-profit pairs."
+  ],
+  "official_per_pbr_verified": false,
+  "source_sha256": {
+    "data/latest.csv": "b3acd62345d41f2138a366421494c4f7fcd55a56f8b79e1e972389da5bed25b1",
+    "data/summary.json": "306f537184747042e1925155d45c6d50f77238b7601427c4fde010bf2b686c27",
+    "data/v5_financial_m/corp_map.json": "22840d53a466c66e1f2e978ee4698b3e941f2d913632ff81bc562b902221c22d",
+    "data/v5_financial_m/dart_financial_cache.json": "9351788eaa90165fbb190c3d41169f5b0432695289cb9dfd1b835f2579d99c31",
+    "data/v5_financial_m/filing_refresh/analysis_link.json": "b83e4bf72065f89e3fecefc625ab3d6f81598dc3e11177a51e46498b1690db46",
+    "data/v5_financial_m/filing_refresh/state.json": "d61598f54dffa45e253988caba68a1e2118ecba7b612297c2cf6f5456314365c",
+    "data/v5_financial_m/status.json": "758c51084d0c51098e4dfc0d7962fd061cb957044aa7ac102bccfdabbfbeb298",
+    "data/v5_investment_r14_fundamental/dart_annual_comparatives.json": "7777732f5f182691f40623563daa0ce676de6735511d506f0243d85d03af65bf",
+    "scripts/krx_v5_r14_dart_incremental_m.py": "96fdc4e3f86627e05e1e3245f7b01860f278544dd23d9bf79269a8a0db199f97",
+    "scripts/krx_v5_r14_financial_pipeline_n.py": "1d7676710c61afc4a2e4b26c70a7691aaf5f751df9481099fe7f424d6dc74c50",
+    "scripts/krx_v5_r14_fundamental_growth_no_cross_20261117_c.py": "e149076fa3eb8c9d3306a723d6a1e1fc5f37982d8d72e4bff5d8e24c8eb3baca"
+  },
+  "state": "FINANCIAL_METRICS_PERSISTED"
+}
