@@ -121,8 +121,8 @@
       "retry_after_market_date": "20261231"
     }
   },
-  "last_attempt_market_date": "20261207",
-  "last_error": "ValueError: INVALID_OR_DUPLICATE_FILING",
+  "last_attempt_market_date": "20261208",
+  "last_error": "ValueError: RECEIPT_DATE_MISMATCH",
   "receipts": {
     "20250311001196": {
       "amount_basis": "ANNUAL",
@@ -6391,5 +6391,5 @@
   },
   "scanned_through": "20261206",
   "schema": 1,
-  "updated_utc": "2026-12-07T23:34:28.619077+00:00"
+  "updated_utc": "2026-12-08T23:35:51.518232+00:00"
 }
