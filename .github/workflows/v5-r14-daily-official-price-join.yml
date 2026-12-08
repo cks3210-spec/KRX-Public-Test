@@ -288,15 +288,25 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add v5_reports/r14_daily_market_join/
-          if git diff --cached --quiet; then
-            echo "Identical verified research snapshot already saved; no duplicate commit."
-            exit 0
-          fi
-          git fetch origin main
-          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" || { echo "Concurrent change detected; refusing stale research commit"; exit 1; }
-          git commit -m "KRX v5: archive R14 research cohort daily official close join"
-          git push origin HEAD:main
+          code_base=$(git rev-parse HEAD)
+          for attempt in 1 2 3; do
+            git add -- v5_reports/r14_daily_market_join/
+            if git diff --cached --quiet; then
+              echo "Identical verified research snapshot already saved; no duplicate commit."
+              exit 0
+            fi
+            day=$(python -c 'import json; print(json.load(open("v5_reports/r14_daily_market_join/latest_status.json"))["official_market_date"])')
+            base=$(git rev-parse HEAD)
+            git commit -m "KRX v5: archive R14 research cohort daily official close join"
+            if bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "$day" r14-price-join; then exit 0; fi
+            if [ "$attempt" = 3 ]; then break; fi
+            git fetch --no-tags origin main
+            git diff --quiet "$code_base" FETCH_HEAD -- .github/workflows/v5-r14-daily-official-price-join.yml scripts/v5_full_safe_publish.sh || { echo 'HOLD_PRICE_JOIN_CODE_CHANGED'; exit 1; }
+            git reset --hard FETCH_HEAD
+            # Recompute from current verified source; no network financial requests.
+            python /tmp/v5_r14_daily_price_join.py
+          done
+          echo 'PRICE_JOIN_PUBLISH_RETRY_EXHAUSTED'; exit 1
       - name: Upload research-only join evidence
         if: always()
         uses: actions/upload-artifact@v4
