@@ -186,11 +186,13 @@ def run(root,out,persist=False):
         require(valid_day(p.stem)<=day,'FUTURE_SNAPSHOT');previous.append(read_snapshot(p,key))
     existing=next((s for s in previous if s['market_date']==day),None)
     complete=archive is not None and archive['state']=='KIS_BROKER_COLLECTION_COMPLETE'
+    inventory=links.get('filing_inventory_complete') is True
     persist_state='HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED';save=False
     if existing:
         persist_state='EXISTING_SNAPSHOT_REUSED' if existing['snapshot_sha256']==snapshot['snapshot_sha256'] else 'FIRST_SNAPSHOT_PRESERVED_CURRENT_DIFFERS'
-    elif complete:
+    elif complete and inventory:
         previous.append(snapshot);persist_state='NEW_SNAPSHOT_READY' if persist else 'NEW_SNAPSHOT_NOT_PERSISTED';save=persist
+    if not inventory and not existing:persist_state='HOLD_FILING_INVENTORY_INCOMPLETE'
     sessions,prices,hist=history(root,day,market,previous)
     performance=track(previous,sessions,prices,day)
     report=briefing(scope,snapshot,performance)
@@ -201,10 +203,15 @@ def run(root,out,persist=False):
                   blockers=['KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed',
                             'Reviewed screen requires external independently reviewed evidence; no automated investment authorization'],
                   source_sha256=hashes_)
+    eligible={r['code'] for r in scope['rows'] if r['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'}
+    counts['latest_interim_growth_research']=dict(Counter(r.get('latest_interim_growth_state') or 'HOLD_INTERIM_METRICS_NOT_AVAILABLE' for r in metrics if r['code'] in eligible))
+    report['filing_inventory_complete']=inventory
+    report['filing_scanned_through']=links.get('filing_scanned_through')
+    if not inventory:report['blockers'].append('Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot')
     require(all(file_sha(root/rel)==h for rel,h in {**hashes_,**hist['source_sha256']}.items()),'SOURCE_CHANGED')
     if save:write_snapshot(folder/f'{day}.aes',snapshot,key);report['snapshot_state']='NEW_SNAPSHOT_ENCRYPTED'
     # The first cohort is immutable; subsequent research revisions are separately encrypted.
-    if persist and complete:
+    if persist and complete and inventory:
         revision=root/'data/v5_full_research/revisions'/snapshot['snapshot_sha256']/f'{day}.aes'
         if not revision.exists():write_snapshot(revision,snapshot,key)
         else:require(read_snapshot(revision,key)==snapshot,'REVISION_CONFLICT')
