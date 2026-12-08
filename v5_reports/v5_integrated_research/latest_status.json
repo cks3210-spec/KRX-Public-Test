@@ -1,17 +1,17 @@
 {
   "candidate_market_source": "data/latest.csv",
-  "candidate_rows": 16,
+  "candidate_rows": 17,
   "candidate_states": {
-    "HOLD_NO_KIS_SNAPSHOT": 16
+    "HOLD_NO_KIS_SNAPSHOT": 17
   },
   "cohort_exists": false,
   "external_financial_api_calls": 0,
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
   "investment_decisions_authorized": false,
-  "market_date": "20261204",
+  "market_date": "20261208",
   "market_provenance": "EXACT_LATEST_HASH",
-  "market_rows": 2772,
+  "market_rows": 2770,
   "notes": [
     "KIS observation and KRX official valuation are distinct. Matching close does not prove PER/PBR effective date.",
     "Illustrative reference uses existing R14 model, not a certified fair price or buy instruction.",
@@ -20,13 +20,13 @@
   "official_krx_per_pbr_verified": false,
   "research_reference_rows": 0,
   "share_class_verified": false,
-  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261204/9d59b70118f7455ec041b67619a293740a083ddb3f71b2413f93d4f19f2a6b48/research.json",
-  "snapshot_sha256": "9d59b70118f7455ec041b67619a293740a083ddb3f71b2413f93d4f19f2a6b48",
+  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261208/65228ae4f794644087fa66409d4140b23ca2b26cb0bb14650a38d22a11d9ee58/research.json",
+  "snapshot_sha256": "65228ae4f794644087fa66409d4140b23ca2b26cb0bb14650a38d22a11d9ee58",
   "source_sha256": {
-    "data/latest.csv": "9ec22720dab139c712ce5c17f871409456a2fd29d48c1adef75a710efd18f061",
-    "data/summary.json": "f9bc6bb0bc81146dcd8d340e86e0e36880f60a77cfce05140fe0177512651bae",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/20261204/20f2243c3017133e1ae56e7f7d803750e2f6be1c8045839ae11e38aef920aefa/official_ratio_review_queue.csv": "38275226e6e7e4735e2ebdff9f27074ef3c15b430b1650f9890190ae30f036aa",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "1382ddce45190222031856a4678ce49385b05e0fc3bc0c572c0b1db36d0f8c78",
+    "data/latest.csv": "b3acd62345d41f2138a366421494c4f7fcd55a56f8b79e1e972389da5bed25b1",
+    "data/summary.json": "306f537184747042e1925155d45c6d50f77238b7601427c4fde010bf2b686c27",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/20261208/9e0d7b28d67e9d6f6a1551c8ba2ccd6f4ddc2f0aadceacd3bcd544156b9f269d/official_ratio_review_queue.csv": "e701efff57b5684d100f23adbb757c06ab1b2c55de7b151b9c0598bb224ec2a0",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "48108f71ee5fad20c4869b335b5b2dc5dc6f428318068b3b920f9065cbf8ebe8",
     "scripts/krx_v5_r14_grade_engine.py": "d56d5c6ae152d085b34e51d1d417a59adce322f548cb75a8e8144aaf14bd3afa"
   },
   "state": "STAGE5_RESEARCH_INTEGRATED",
