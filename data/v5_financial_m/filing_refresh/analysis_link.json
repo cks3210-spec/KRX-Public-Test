@@ -11,7 +11,7 @@
       "corp_code": "00119195",
       "period": "annual",
       "receipt": "20260318001027",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "000020:2025:half": {
@@ -67,7 +67,7 @@
       "corp_code": "00101628",
       "period": "annual",
       "receipt": "20260318000486",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "000050:2025:half": {
@@ -123,7 +123,7 @@
       "corp_code": "00126937",
       "period": "annual",
       "receipt": "20260323001299",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "000070:2025:half": {
@@ -179,7 +179,7 @@
       "corp_code": "00150244",
       "period": "annual",
       "receipt": "20260318000752",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "000080:2025:half": {
@@ -291,7 +291,7 @@
       "corp_code": "00113410",
       "period": "annual",
       "receipt": "20260316001417",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "000120:2025:half": {
@@ -872,7 +872,7 @@
       "corp_code": "00977650",
       "period": "annual",
       "receipt": "20261118000236",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "183490:2026:q3": {
@@ -886,7 +886,7 @@
       "corp_code": "01090471",
       "period": "annual",
       "receipt": "20261201000254",
-      "result": "APPLY_MATCHED_OR_ENRICHED",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "235980:2025:annual": {
@@ -1870,6 +1870,9 @@
       "year": 2026
     }
   },
+  "filing_inventory_complete": false,
+  "filing_refresh_error": true,
+  "filing_scanned_through": "20261206",
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
   "inputs": {
@@ -5370,7 +5373,7 @@
   },
   "investment_decisions_authorized": false,
   "legacy_ttm_cumulative_verified": false,
-  "market_date": "20261204",
+  "market_date": "20261208",
   "schema": 1,
   "strict_ttm": {
     "000020": {
