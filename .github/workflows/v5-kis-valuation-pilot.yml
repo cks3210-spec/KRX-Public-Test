@@ -5,9 +5,17 @@ name: KRX v5 KIS Daily Valuation
       mode:
         description: 'audit/compare/diagnose (no financial API), collect (post-close only)'
         type: choice
-        options: [audit, compare, diagnose, collect]
+        options: [audit, compare, diagnose, collect, recover]
         default: audit
         required: true
+      recovery_run_id:
+        description: 'recover only: failed KIS run ID (e.g. 48014088210)'
+        type: string
+        required: false
+      recovery_day:
+        description: 'recover only: original observation date YYYYMMDD (e.g. 20261208)'
+        type: string
+        required: false
   schedule:
     - cron: '50 7 * * 1-5' # 16:50 KST
   workflow_run:
@@ -16,6 +24,7 @@ name: KRX v5 KIS Daily Valuation
     branches: [main]
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: krx-v5-kis-single-token-issuer
   cancel-in-progress: false
@@ -38,8 +47,11 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.mode != 'diagnose'
         env:
           MODE: ${{ github.event_name == 'schedule' && 'collect' || github.event_name == 'workflow_run' && 'compare' || inputs.mode }}
-          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
-          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          KIS_APP_KEY: ${{ inputs.mode != 'recover' && secrets.KIS_APP_KEY || '' }}
+          KIS_APP_SECRET: ${{ inputs.mode != 'recover' && secrets.KIS_APP_SECRET || '' }}
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          RECOVERY_DAY: ${{ inputs.recovery_day }}
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
         shell: bash
         run: |
@@ -91,7 +103,7 @@ jobs:
           def git(*args):
               r=subprocess.run(['git',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
               require(r.returncode==0,'GIT_OPERATION_FAILED');return r.stdout.strip()
-          def persist(paths,message):
+          def persist(paths,message,day,ref,mode):
               git('add','--',*[str(p.relative_to(ROOT)) for p in paths]);
               changed=git('diff','--cached','--name-only').splitlines()
               require(all(re.fullmatch(r'data/v5_kis_valuation/(?:token_attempt\.json|sessions/20\d{6}/(?:status\.json|observations\.aes)|comparison/20\d{6}/[a-f0-9_]+sector_v2\.json)',p) for p in changed),'UNEXPECTED_STAGED_FILES')
@@ -103,8 +115,8 @@ jobs:
                       src=ROOT/rel; require(src.is_file(),'UNEXPECTED_KIS_OUTPUT')
                       dest=recovery/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(src.read_bytes())
                   git('commit','-m',message)
-                  result=git('rev-parse','HEAD');day=dt.datetime.now(KST).strftime('%Y%m%d')
-                  r=subprocess.run(['bash','scripts/v5_full_safe_publish.sh',base,result,day,'kis'])
+                  result=git('rev-parse','HEAD')
+                  r=subprocess.run(['bash','scripts/v5_full_safe_publish.sh',base,result,day,mode,ref])
                   require(r.returncode==0,'KIS_SAFE_PUBLISH_FAILED')
 
           def archive_key():
@@ -239,7 +251,7 @@ jobs:
               result={'state':'KIS_BROKER_COMPARISON','krx_reference_date':ref,'observation_session':ref,'observations':len(data['observations']),'candidate_state':candidate_state,'candidate_count':len(candidates),'candidate_matches':len(out),'counts':dict(counts),'sector_rows':sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'sector_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
               # Public metadata only. Detailed comparison values are not included in the public JSON.
               # The encrypted session itself preserves all per-security inputs for a later reviewed adapter.
-              write(path,result,immutable=True);persist([path],'KIS: archive broker close and sector coverage comparison');return 'COMPARED'
+              write(path,result,immutable=True);persist([path],'KIS: archive broker close and sector coverage comparison',ref,ref,'kis-compare');return 'COMPARED'
 
           def self_test():
               assert sector_name('  전기전자  ')=='전기전자'
@@ -262,11 +274,75 @@ jobs:
           def collection_window(now,session_close):
               return dt.time(16,45)<=now.astimezone(KST).time()<dt.time(18,0) and now>=session_close
 
+          def recover():
+              # Only an explicitly selected failed run from this exact workflow/repo/branch.
+              rid=os.environ.get('RECOVERY_RUN_ID',''); day=os.environ.get('RECOVERY_DAY','')
+              require(re.fullmatch(r'[1-9]\d{0,19}',rid) and re.fullmatch(r'20\d{6}',day),'RECOVERY_ID_OR_DATE_INVALID')
+              dt.datetime.strptime(day,'%Y%m%d')
+              repo='cks3210-spec/KRX-Public-Test'
+              def gh_json(path):return json.loads(subprocess.check_output(['gh','api',path],text=True,stderr=subprocess.DEVNULL,timeout=60))
+              run=gh_json(f'repos/{repo}/actions/runs/{rid}')
+              require(str(run.get('id'))==rid and run.get('path')=='.github/workflows/v5-kis-valuation-pilot.yml' and run.get('head_branch')=='main' and (run.get('head_repository') or {}).get('full_name')==repo and run.get('status')=='completed' and run.get('conclusion')=='failure','RECOVERY_RUN_NOT_ELIGIBLE')
+              require(dt.datetime.fromisoformat(run['run_started_at'].replace('Z','+00:00')).astimezone(KST).strftime('%Y%m%d')==day,'RECOVERY_RUN_DATE_MISMATCH')
+              name='krx-v5-kis-encrypted-publish-recovery'
+              items=gh_json(f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100')['artifacts']
+              require(len([x for x in items if x.get('name')==name and x.get('expired') is False])==1,'RECOVERY_ARTIFACT_MISSING_OR_AMBIGUOUS')
+              with tempfile.TemporaryDirectory() as d:
+                  folder=Path(d)
+                  subprocess.run(['gh','run','download',rid,'--repo',repo,'--name',name,'--dir',d],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120)
+                  rels=[Path(f'data/v5_kis_valuation/sessions/{day}/observations.aes'),Path(f'data/v5_kis_valuation/sessions/{day}/status.json'),Path('data/v5_kis_valuation/token_attempt.json')]
+                  actual={p.relative_to(folder) for p in folder.rglob('*') if p.is_file()}
+                  require(actual==set(rels) and not any(p.is_symlink() for p in folder.rglob('*')),'RECOVERY_ARTIFACT_LAYOUT_INVALID')
+                  enc,st,ld=[folder/p for p in rels]; status=jsonread(st); ledger=jsonread(ld)
+                  require(status.get('observation_session')==day and status.get('encrypted_observation_sha256')==sha(enc) and status.get('state') in ('KIS_BROKER_COLLECTION_COMPLETE','KIS_BROKER_PARTIAL_CHECKPOINT'),'RECOVERY_STATUS_INVALID')
+                  require(ledger.get('session')==day and str(ledger.get('run_id'))==rid and ledger.get('state')=='AUTH_SUCCEEDED','RECOVERY_LEDGER_INVALID')
+                  current=jsonread(LEDGER)
+                  require(current.get('session')==day and str(current.get('run_id'))==rid and current.get('state') in ('AUTH_ATTEMPT_RESERVED','AUTH_SUCCEEDED'),'RECOVERY_CURRENT_LEDGER_MISMATCH')
+                  require(current.get('state')!='AUTH_SUCCEEDED' or current==ledger,'RECOVERY_AUTH_LEDGER_CONFLICT')
+                  reserved=dt.datetime.fromisoformat(current['attempted_utc']); actual_time=dt.datetime.fromisoformat(ledger['attempted_utc']);require(reserved.tzinfo is not None and actual_time.tzinfo is not None and abs((reserved-actual_time).total_seconds())<=180,'RECOVERY_AUTH_TIME_MISMATCH')
+                  ref=status.get('universe_reference_date','');source=status.get('source_commit','')
+                  require(re.fullmatch(r'20\d{6}',ref) and ref<=day and re.fullmatch(r'[a-f0-9]{40}',source),'RECOVERY_SOURCE_INVALID')
+                  # Verify the source commit belongs to main and its original market inputs match permanent official archive.
+                  subprocess.run(['git','fetch','--no-tags','origin',source],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=120)
+                  # GitHub compare proves ancestry without depending on checkout shallow boundaries.
+                  comp=gh_json(f'repos/{repo}/compare/{source}...main')
+                  require(comp.get('status') in ('ahead','identical'),'RECOVERY_SOURCE_NOT_ANCESTOR')
+                  original=subprocess.check_output(['git','show',source+':data/latest.csv'])
+                  archive=ROOT/'data/v5_official_market_archive'/f'{ref}.csv'
+                  require(archive.is_file() and original.replace(b'\r\n',b'\n')==archive.read_bytes().replace(b'\r\n',b'\n'),'RECOVERY_MARKET_SOURCE_MISMATCH')
+                  source_summary=json.loads(subprocess.check_output(['git','show',source+':data/summary.json']))
+                  require(source_summary.get('latest_trading_date')==ref,'RECOVERY_SOURCE_DATE_MISMATCH')
+                  import io
+                  rows=list(csv.DictReader(io.StringIO(original.decode('utf-8-sig'))))
+                  universe={r['ISU_CD'] for r in rows if re.fullmatch(r'\d{6}',r['ISU_CD']) and r['MARKET'] in ('KOSPI','KOSDAQ')}
+                  require(len(rows)==status.get('market_rows') and len({r['ISU_CD'] for r in rows})==len(rows) and {r['BAS_DD'] for r in rows}=={ref} and len(universe)==status.get('eligible_code_rows'),'RECOVERY_UNIVERSE_MISMATCH')
+                  # Authenticate the encrypted payload in memory with its original path AAD.
+                  from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+                  b=enc.read_bytes();require(b.startswith(b'KISV2\x00') and len(b)>34,'RECOVERY_ENVELOPE_INVALID')
+                  try:data=json.loads(AESGCM(archive_key()).decrypt(b[6:18],b[18:],str(rels[0]).encode()))
+                  except Exception:raise SafeError('RECOVERY_AUTHENTICATION_FAILED') from None
+                  obs=data.pop('observations',None)
+                  require(data=={k:v for k,v in status.items() if k!='encrypted_observation_sha256'},'RECOVERY_METADATA_MISMATCH')
+                  require(isinstance(obs,dict) and set(obs)<=universe and len(obs)==status.get('successful_quotes') and len(obs)<=status.get('requested',-1)<=len(universe),'RECOVERY_OBSERVATIONS_MISMATCH')
+                  require(status.get('auth_requests')==1 and status.get('investment_decisions_authorized') is False and status.get('final_buy_signals')==0 and status.get('official_krx_per_pbr_verified') is False and status.get('ratio_effective_date_verified') is False and status.get('public_redistribution_permission_verified') is False,'RECOVERY_UNSAFE_METADATA')
+                  require(all(isinstance(v,dict) and v.get('official_krx_per_pbr_verified') is False and v.get('ratio_effective_date_verified') is False and dt.datetime.fromisoformat(v['observed_at_kst']).astimezone(KST).strftime('%Y%m%d')==day for v in obs.values()),'RECOVERY_OBSERVATION_DATE_OR_APPROVAL')
+                  if status['state']=='KIS_BROKER_COLLECTION_COMPLETE':require(set(obs)==universe and status['requested']==len(universe) and status.get('failed_codes')==0 and not status.get('stop_reason'),'RECOVERY_INCOMPLETE_CLAIM')
+                  # No overwrite, no later quote reconstruction, no API. Preserve even partial archives as partial.
+                  targets=[ROOT/p for p in rels]
+                  for src,dst in zip((enc,st),targets[:2]):
+                      require(not dst.exists() or dst.read_bytes()==src.read_bytes(),'RECOVERY_IMMUTABLE_OUTPUT_CONFLICT')
+                  for src,dst in zip((enc,st,ld),targets):
+                      dst.parent.mkdir(parents=True,exist_ok=True);dst.write_bytes(src.read_bytes())
+                  git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
+                  persist(targets,'KIS: recover authenticated saved encrypted session without API',day,ref,'kis-session')
+                  print('KIS_RECOVERY_PERSISTED '+json.dumps({'observation_session':day,'state':status['state'],'eligible':len(universe),'successful':len(obs),'source_run_id':rid,'api_calls':0}))
+
           def main():
               self_test();retry_tests()
               if '--self-test' in sys.argv:return
               mode=os.environ.get('MODE','audit');now=dt.datetime.now(UTC);local=now.astimezone(KST);day=local.strftime('%Y%m%d')
               require(os.environ.get('GITHUB_REPOSITORY')=='cks3210-spec/KRX-Public-Test','UNEXPECTED_REPOSITORY')
+              if mode=='recover':recover();return
               cal=xc.get_calendar('XKRX',start=str(local.date()-dt.timedelta(days=370)),end=str(local.date()+dt.timedelta(days=370)))
               if not cal.is_session(str(local.date())):print('KIS_SKIP_NON_TRADING_DAY');return
               if mode=='collect' and not collection_window(now,cal.session_close(str(local.date())).to_pydatetime()):
@@ -275,6 +351,9 @@ jobs:
               if mode=='compare' and jsonread(UP/'data/summary.json').get('latest_trading_date') not in (previous,day):
                   print('KIS_HOLD_PREVIOUS_MARKET_NOT_READY '+previous);return
               ref,rows,total=market(day,previous)
+              if mode=='collect':
+                  archived=ROOT/'data/v5_official_market_archive'/f'{ref}.csv'
+                  require(archived.is_file() and archived.read_bytes().replace(b'\r\n',b'\n')==(ROOT/'data/latest.csv').read_bytes().replace(b'\r\n',b'\n'),'KIS_MARKET_ARCHIVE_MISMATCH')
               candidates,candidate_state=candidate_queue(ref)
               source_commit=git('rev-parse','HEAD')
               git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
@@ -308,7 +387,7 @@ jobs:
               key=os.environ.get('KIS_APP_KEY','').strip();secret=os.environ.get('KIS_APP_SECRET','').strip();require(key and secret,'MISSING_KIS_SECRETS')
               bound=dt.datetime.now(UTC)+dt.timedelta(minutes=2)
               ledger={'attempted_utc':bound.isoformat(),'session':day,'run_id':os.environ.get('GITHUB_RUN_ID',''),'state':'AUTH_ATTEMPT_RESERVED'}
-              write(LEDGER,ledger);persist([LEDGER],'KIS: reserve one daily authentication attempt')
+              write(LEDGER,ledger);persist([LEDGER],'KIS: reserve one daily authentication attempt',day,ref,'kis-reserve')
               require(dt.datetime.now(UTC)<bound-dt.timedelta(seconds=20),'AUTH_RESERVATION_EXPIRED')
               token=api('/oauth2/tokenP',{'Content-Type':'application/json'},body={'grant_type':'client_credentials','appkey':key,'appsecret':secret}).get('access_token')
               require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9._~+/-]+={0,2}',token) is not None,'TOKEN_NOT_ISSUED');print('::add-mask::'+token,flush=True)
@@ -332,7 +411,7 @@ jobs:
               report={'state':'KIS_BROKER_COLLECTION_COMPLETE' if requests==len(rows) and len(observations)==len(rows) else 'KIS_BROKER_PARTIAL_CHECKPOINT','observation_session':day,'universe_reference_date':ref,'market_rows':total,'eligible_code_rows':len(rows),'unassessed_identifier_rows':total-len(rows),'requested':requests,'http_quote_requests':stats['http_quote_requests'],'retry_requests':stats['retry_requests'],'recovered_codes':stats['recovered_codes'],'failed_codes':stats['failed_codes'],'successful_quotes':len(observations),'numeric_all_four':sum(all(v[k] is not None for k in FIELDS) for v in observations.values()),'sector_rows':sum(sector_counts.values()),'sector_missing_rows':len(observations)-sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','sector_date_verified':False,'source':'KIS_OPEN_API_INQUIRE_PRICE','public_redistribution_permission_verified':False,'archive_format':'AES_256_GCM_V2','auth_requests':1,'errors':dict(errors),'stop_reason':stop,'previous_comparison':compare,'source_commit':source_commit,'official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
               seal(out,{**report,'observations':observations},akey)
               status=out.with_name('status.json');write(status,{**report,'encrypted_observation_sha256':sha(out)},immutable=True)
-              persist([out,status,LEDGER],'KIS: archive encrypted broker valuation and sector observation checkpoint')
+              persist([out,status,LEDGER],'KIS: archive encrypted broker valuation and sector observation checkpoint',day,ref,'kis-session')
               print('KIS_COLLECTION '+json.dumps(report,ensure_ascii=True));require(not stop and len(observations)==len(rows),'PARTIAL_COLLECTION_RETAINED')
 
           if __name__=='__main__':
