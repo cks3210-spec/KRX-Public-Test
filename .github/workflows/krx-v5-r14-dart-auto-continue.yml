@@ -81,6 +81,17 @@ jobs:
           def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
           def ymd(d): return d.strftime('%Y%m%d')
           def date(v): return dt.datetime.strptime(v,'%Y%m%d').date()
+          def valid_filing_day(v):
+              if not isinstance(v,str) or not re.fullmatch(r'20\d{6}',v):return False
+              try:date(v);return True
+              except ValueError:return False
+          def receipt_available_day(receipt,filing_day):
+              if not isinstance(receipt,str) or not re.fullmatch(r'\d{14}',receipt) or not valid_filing_day(receipt[:8]) or not valid_filing_day(filing_day):
+                  raise ValueError('INVALID_RECEIPT_OR_FILING_DATE')
+              # OpenDART documents separate rcept_no and rcept_dt fields. Do not assert equality.
+              # The later date is a conservative research cutoff, not a certified publication timestamp.
+              return max(receipt[:8],filing_day)
+          def event_rank(e):return (receipt_available_day(e['receipt'],e['filing_date']),e['receipt'])
           def now(): return dt.datetime.now(dt.timezone.utc)
           def git(*a): return subprocess.run(['git',*a],check=True,text=True,stdout=subprocess.PIPE).stdout.strip()
           
@@ -112,13 +123,13 @@ jobs:
                   if pages<1 or count<1 or not isinstance(rows,list) or not rows or len(rows)>100 or pages!=(count+99)//100: raise ValueError('BAD_LIST_PAGINATION')
                   if expected is not None and (pages!=expected or count!=total_count): raise ValueError('LIST_CHANGED_DURING_SCAN')
                   expected,total_count=pages,count
-                  if api.calls+pages-page>MAX_CALLS-2: raise RuntimeError('LIST_BUDGET_EXHAUSTED')
+                  if api.calls+pages-page>MAX_CALLS-(12 if corp else 2): raise RuntimeError('LIST_BUDGET_EXHAUSTED')
                   for r in rows:
                       rec=str(r.get('rcept_no',''));day=str(r.get('rcept_dt',''))
                       # Never advance the cursor on an invalid or incomplete page. Log only sanitized identifiers.
                       reason= ('INVALID_RECEIPT_NUMBER' if not re.fullmatch(r'\d{14}',rec) else
-                               'INVALID_FILING_DATE' if not re.fullmatch(r'\d{8}',day) else
-                               'RECEIPT_DATE_MISMATCH' if rec[:8]!=day else
+                               'INVALID_RECEIPT_PREFIX_DATE' if not valid_filing_day(rec[:8]) else
+                               'INVALID_FILING_DATE' if not valid_filing_day(day) else
                                'FILING_OUTSIDE_REQUEST_RANGE' if not start<=day<=end else
                                'DUPLICATE_IDENTICAL_FILING' if rec in out and out[rec]==r else
                                'DUPLICATE_CONFLICTING_FILING' if rec in out else '')
@@ -126,6 +137,7 @@ jobs:
                           print('R14_LIST_VALIDATION',reason,'range',start,end,'page',page,'receipt',rec if re.fullmatch(r'\d{14}',rec) else 'INVALID','date',day if re.fullmatch(r'\d{8}',day) else 'INVALID')
                           raise ValueError(reason)
                       if corp and str(r.get('corp_code',''))!=corp: raise ValueError('CANDIDATE_LIST_IDENTITY_MISMATCH')
+                      if rec[:8]!=day:print('R14_RECEIPT_DATE_DIFFERENCE_RESEARCH_ONLY',rec,day,receipt_available_day(rec,day))
                       out[rec]=r
                   if page==pages: break
                   page+=1
@@ -143,11 +155,22 @@ jobs:
           
           def add_events(state,events,codes,mapping):
               for rec,r in sorted(events.items()):
-                  if rec in state['receipts']: continue
                   code=str(r.get('stock_code','')).strip();corp=str(r.get('corp_code','')).strip()
+                  day=r['rcept_dt'];available=receipt_available_day(rec,day)
+                  if rec in state['receipts']:
+                      old=state['receipts'][rec]
+                      if any(old.get(k)!=v for k,v in (('code',code),('corp_code',corp),('title',str(r.get('report_nm',''))))):
+                          raise ValueError('EXISTING_RECEIPT_IDENTITY_CONFLICT '+rec)
+                      oldday=old['filing_date'];receipt_available_day(rec,oldday)
+                      if day!=oldday:
+                          observed=sorted(set(old.get('reported_filing_dates',[oldday]))|{day,oldday})
+                          old.update(reported_filing_dates=observed,filing_date=max(observed),receipt_number_date=rec[:8],date_difference_review=True)
+                          old['available_not_before']=receipt_available_day(rec,old['filing_date'])
+                          print('R14_RECEIPT_REPORTED_DATE_REVISED_RESEARCH_ONLY',rec,oldday,day)
+                      continue
                   if code not in codes: continue
                   title=str(r.get('report_nm',''));p=filing_period(title)
-                  event={'receipt':rec,'filing_date':r['rcept_dt'],'code':code,'corp_code':corp,'title':title,'corp_cls':r.get('corp_cls'),'remark':r.get('rm',''),'state':'PENDING','attempts':0}
+                  event={'receipt':rec,'filing_date':day,'receipt_number_date':rec[:8],'available_not_before':available,'date_difference_review':rec[:8]!=day,'code':code,'corp_code':corp,'title':title,'corp_cls':r.get('corp_cls'),'remark':r.get('rm',''),'state':'PENDING','attempts':0}
                   if not p or '철회' in title or '철' in str(r.get('rm','')): event['state']='UNSUPPORTED_REPORT_REVIEW'
                   elif not re.fullmatch(r'\d{8}',corp) or r.get('corp_cls') not in ('Y','K') or mapping.get(code)!=corp: event['state']='IDENTITY_REVIEW'
                   else: event.update(year=p[0],period=p[1])
@@ -156,10 +179,15 @@ jobs:
               latest={}
               for rec,e in state['receipts'].items():
                   if 'period' not in e: continue
-                  k=(e['corp_code'],e['year'],e['period']);latest[k]=max(rec,latest.get(k,''))
+                  k=(e['corp_code'],e['year'],e['period']);latest[k]=max(event_rank(e),latest.get(k,('','')))
               for rec,e in state['receipts'].items():
-                  if 'period' in e and e['state'] in ('PENDING','RETRY','RECEIPT_MISMATCH') and latest[(e['corp_code'],e['year'],e['period'])]!=rec:
+                  if 'period' not in e:continue
+                  is_latest=latest[(e['corp_code'],e['year'],e['period'])]==event_rank(e)
+                  if e['state'] in ('PENDING','RETRY','RECEIPT_MISMATCH') and not is_latest:
                       e['state']='SUPERSEDED_METADATA_ONLY'
+                  elif e['state']=='SUPERSEDED_METADATA_ONLY' and is_latest:
+                      # A later reported date can change which receipt is latest. Revalidate it, never reuse another receipt.
+                      e['state']='PENDING'
           
           def checked_rows(d,e,basis):
               rows=d.get('list')
@@ -230,9 +258,9 @@ jobs:
           def candidate_latest(state,code,corp,day):
               latest={}
               for receipt,e in state['receipts'].items():
-                  if e.get('code')!=code or e.get('corp_code')!=corp or 'period' not in e or e.get('filing_date','')>day: continue
+                  if e.get('code')!=code or e.get('corp_code')!=corp or 'period' not in e or event_rank(e)[0]>day: continue
                   k=(e['year'],e['period'])
-                  if k not in latest or receipt>latest[k]['receipt']:latest[k]=e
+                  if k not in latest or event_rank(e)>event_rank(latest[k]):latest[k]=e
               return latest
           
           def candidate_ready(state,c,day):
@@ -255,9 +283,9 @@ jobs:
               queried=0;new=0
               def key_for(c):return c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
               # Rotate through the complete scope instead of repeatedly querying early codes.
-              ordered=sorted(queue,key=lambda c:(attempts.get(key_for(c),{}).get('checked_market_date',''),c['code']))
+              ordered=sorted(queue,key=lambda c:(attempts.get(key_for(c),{}).get('checked_market_date',''),-sum(k in candidate_latest(state,c['code'],c['corp_code'],day) for k in needed_periods(day)),c['code']))
               for c in ordered:
-                  if queried>=3 or api.calls>=MAX_CALLS-4:break
+                  if queried>=6 or api.calls>=MAX_CALLS-13:break
                   latest=candidate_latest(state,c['code'],c['corp_code'],day)
                   if needed_periods(day)<=set(latest):continue
                   key=c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
@@ -267,9 +295,15 @@ jobs:
                   except RuntimeError as exc:
                       if str(exc)=='LIST_BUDGET_EXHAUSTED':break
                       raise
+                  except ValueError as exc:
+                      # A historical per-company list failure must not prevent other account retrievals.
+                      # Do not advance its receipt coverage; keep it in the rotating queue.
+                      queried+=1
+                      attempts[key]={'checked_market_date':day,'retry_after_market_date':ymd(date(day)+dt.timedelta(days=7)),'error':str(exc)[:160],'complete':False}
+                      print('R14_CANDIDATE_LIST_WITHHELD',c['code'],str(exc)[:160]);continue
                   queried+=1
                   before=len(state['receipts']);add_events(state,events,codes,mapping);new+=len(state['receipts'])-before
-                  attempts[key]={'checked_market_date':day,'retry_after_market_date':ymd(date(day)+dt.timedelta(days=30)),'receipt_count':len(events)}
+                  attempts[key]={'checked_market_date':day,'retry_after_market_date':ymd(date(day)+dt.timedelta(days=30)),'receipt_count':len(events),'complete':True}
               return queried,new
           
           def main():
@@ -332,7 +366,7 @@ jobs:
                   candidate_queries,candidate_new=discover_candidates(api,state,queue,day,codes,mapping)
                   priority=candidate_priority(state,queue,day)
                   for rec,e in sorted(state['receipts'].items(),key=lambda kv:(priority.get(kv[0],len(queue)),kv[0])):
-                      if e['state'] not in ('PENDING','RETRY','RECEIPT_MISMATCH'): continue
+                      if e['state'] not in ('PENDING','RETRY','RECEIPT_MISMATCH') or event_rank(e)[0]>day: continue
                       if api.calls>=MAX_CALLS-1: break
                       if e.get('retry_after_market_date','')>day: continue
                       e['attempts']+=1
@@ -350,7 +384,7 @@ jobs:
               state['updated_utc']=now().isoformat();state['last_error']=error
               dump(STATE,state)
               if before!={str(p):sha(p) for p in protected}: raise ValueError('CANONICAL_FINANCIAL_DATA_CHANGED')
-              report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='FULL_COMMON_STOCK_SCOPE_RECEIPT_RETRIEVAL_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),error=error,bootstrap_days=BOOTSTRAP_DAYS)
+              report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='FULL_COMMON_STOCK_SCOPE_RECEIPT_RETRIEVAL_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),receipt_date_difference_rows=sum(bool(e.get('date_difference_review')) for e in state['receipts'].values()),candidate_list_errors=sum(a.get('complete') is False for a in state.get('candidate_list_attempts',{}).values()),error=error,bootstrap_days=BOOTSTRAP_DAYS)
               dump(OUT/'status.json',report);dump(OUT/'state.json',state)
               dump(OUT/'candidate_receipt_review.json',{'market_date':day,'investment_decisions_authorized':False,'leads':[{'code':c['code'],'state':'ARCHIVE_INPUTS_PRESENT_REVIEW_ONLY' if candidate_ready(state,c,day) else 'HOLD_MISSING_RECEIPT_ARCHIVE'} for c in queue]})
               git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
@@ -422,15 +456,24 @@ jobs:
                   return d.astimezone(KST).strftime('%Y%m%d') if d.tzinfo is not None else ''
               except (ValueError,TypeError): return ''
           
+          def event_rank(e):
+              rec=e.get('receipt');day=e.get('filing_date')
+              if not valid_receipt(rec) or not isinstance(day,str) or not re.fullmatch(r'20\d{6}',day):raise ValueError('INVALID_EVENT_DATE')
+              for v in (rec[:8],day):dt.datetime.strptime(v,'%Y%m%d')
+              rank=(max(rec[:8],day),rec)
+              if e.get('receipt_number_date',rec[:8])!=rec[:8] or e.get('available_not_before',rank[0])!=rank[0]:raise ValueError('EVENT_DATE_PROVENANCE_CONFLICT')
+              return rank
+
           def latest_events(state):
               latest={}
               for rec,e in state['receipts'].items():
                   if not isinstance(e,dict) or not valid_receipt(rec) or e.get('receipt')!=rec: raise ValueError('INVALID_RECEIPT_STATE')
                   if 'period' not in e: continue
                   code,corp,year,period=e.get('code'),e.get('corp_code'),e.get('year'),e.get('period')
-                  if not re.fullmatch(r'\d{6}',str(code)) or not re.fullmatch(r'\d{8}',str(corp)) or type(year) is not int or period not in ('annual','q1','half','q3') or e.get('filing_date')!=rec[:8]: raise ValueError('INVALID_EVENT_IDENTITY')
+                  if not re.fullmatch(r'\d{6}',str(code)) or not re.fullmatch(r'\d{8}',str(corp)) or type(year) is not int or period not in ('annual','q1','half','q3'): raise ValueError('INVALID_EVENT_IDENTITY')
+                  rank=event_rank(e)
                   key=f'{code}:{year}:{period}'
-                  if key not in latest or rec>latest[key]['receipt']: latest[key]=e
+                  if key not in latest or rank>event_rank(latest[key]): latest[key]=e
               return latest
           
           def normalization_relation(recalc,stored,raw):
@@ -454,7 +497,7 @@ jobs:
 
           def archived(e,m,refresh,day):
               rec=e['receipt']
-              if rec[:8]>day: return None,'FILING_AFTER_MARKET_DATE'
+              if event_rank(e)[0]>day: return None,'FILING_AFTER_MARKET_DATE'
               if e.get('state')!='ARCHIVED': return None,'LATEST_RECEIPT_NOT_ARCHIVED'
               rel=e.get('archive','')
               allowed={str((STORE/'raw'/f'{rec}_{b}.json.gz').relative_to(ROOT)):b for b in ('CFS','OFS')}
@@ -493,7 +536,8 @@ jobs:
               previous=old.get('receipt','')
               if previous:
                   if not valid_receipt(previous): return 'HOLD_INVALID_OLD_RECEIPT'
-                  if previous>e['receipt']: return 'HOLD_OLDER_RECEIPT'
+                  old_filing=old.get('source_receipt_date') or previous[:8]
+                  if previous>e['receipt'] or max(previous[:8],old_filing)>event_rank(e)[0]: return 'HOLD_OLDER_OR_AMBIGUOUS_RECEIPT'
                   if previous==e['receipt']:
                       return 'ALREADY_LINKED' if a==b else 'HOLD_SAME_RECEIPT_CONFLICT'
               unchanged=all(b[k]==v for k,v in a.items())
@@ -508,7 +552,7 @@ jobs:
               proposed=dict(cache);decisions={};inputs={};revisions={}
               for key,e in sorted(latest_events(state).items()):
                   code,corp,year,period=e['code'],e['corp_code'],e['year'],e['period']
-                  meta={'receipt':e['receipt'],'corp_code':corp,'year':year,'period':period}
+                  meta={'receipt':e['receipt'],'corp_code':corp,'year':year,'period':period,'filing_date':e['filing_date'],'available_not_before':event_rank(e)[0]}
                   if code not in codes or mapping.get(code)!=corp:
                       decisions[key]={**meta,'result':'HOLD_MARKET_OR_MAPPING'};continue
                   new,result=archived(e,m,refresh,day)
@@ -663,7 +707,7 @@ jobs:
 
           def get_raw(entry,key,corp,year,day,refresh,m,period='annual'):
               rec=entry.get('receipt','');basis=entry.get('fs_div');p=STORE/'raw'/f'{rec}_{basis}.json.gz'
-              if not re.fullmatch(r'\d{14}',rec) or rec[:8]>day or basis not in ('CFS','OFS') or entry.get('corp_code')!=corp or entry.get('year')!=year or entry.get('period')!=period or entry.get('amount_basis')!=('ANNUAL' if period=='annual' else 'CUMULATIVE_INTERIM_IS_CIS'):raise ValueError('BAD_LINKED_ANNUAL '+key)
+              if not re.fullmatch(r'\d{14}',rec) or refresh.receipt_available_day(rec,entry.get('filing_date',rec[:8]))>day or entry.get('available_not_before',refresh.receipt_available_day(rec,entry.get('filing_date',rec[:8])))!=refresh.receipt_available_day(rec,entry.get('filing_date',rec[:8])) or basis not in ('CFS','OFS') or entry.get('corp_code')!=corp or entry.get('year')!=year or entry.get('period')!=period or entry.get('amount_basis')!=('ANNUAL' if period=='annual' else 'CUMULATIVE_INTERIM_IS_CIS'):raise ValueError('BAD_LINKED_ANNUAL '+key)
               if entry.get('archive')!=str(p.relative_to(ROOT)) or digest(p)!=entry.get('sha256'):raise ValueError('BAD_ARCHIVE_HASH '+key)
               with gzip.open(p,'rt',encoding='utf-8') as f: obj=json.load(f)
               e={'receipt':rec,'corp_code':corp,'year':year,'period':period}
@@ -779,7 +823,7 @@ jobs:
           TARGET=STORE/'candidate_regrade'; METRICS=STORE/'metrics'/'latest_status.json'
           ENGINE=ROOT/'scripts/krx_v5_r14_grade_engine.py'
           FROZEN=ROOT/'v5_reports/stage28/r14_stage55_p2_provenance_gate_20261120.json'; EXCL=ROOT/'v5_reports/stage28/r14_candidate_exclusion_gate.json'
-          FIELDS=['market_date','code','name','market','market_cap_krw','close_krw','corp_code','origin','grade_research_only','score','annual_year','fs_div','annual_receipt','current_period_receipt','prior_period_receipt','annual_profit','ttm_profit','owner_equity','prior_owner_equity','assets','liabilities','roe_pct','liabilities_to_owner_equity_pct','derived_per_research_only','derived_pbr_research_only','official_per_pbr_verified','financial_disclosure_asof_verified','share_class_verified','investment_authorized','buy_signal']
+          FIELDS=['market_date','code','name','market','market_cap_krw','close_krw','corp_code','origin','grade_research_only','score','annual_year','fs_div','annual_receipt','current_period_receipt','prior_period_receipt','annual_profit','ttm_profit','owner_equity','prior_owner_equity','assets','liabilities','roe_pct','liabilities_to_owner_equity_pct','derived_per_research_only','derived_pbr_research_only','official_per_pbr_verified','financial_disclosure_asof_verified','share_class_verified','investment_authorized','buy_signal','latest_interim_growth_state','latest_interim_revenue_yoy_pct','latest_interim_operating_profit_yoy_pct','latest_interim_owner_profit_yoy_pct','shadow_score_v2','shadow_grade_v2','shadow_state_v2']
           
           def require(ok,why):
               if not ok: raise ValueError(why)
@@ -843,6 +887,27 @@ jobs:
               require(len(ready)+sum(reasons.values())==len(markets),'CANDIDATE_PARTITION_MISMATCH')
               return ready,holds,dict(reasons),len(markets)
           
+          def shadow_score(row,metric):
+              # Parallel research model only: 25 growth / 20 ROE / 20 leverage / 20 ratios / 15 TTM continuity.
+              # Earnings continuity is a proxy, not cash-flow or one-off earnings validation.
+              import math
+              fields=('latest_interim_revenue_yoy_pct','latest_interim_operating_profit_yoy_pct','latest_interim_owner_profit_yoy_pct')
+              out={k:metric.get(k,'') for k in fields};out['latest_interim_growth_state']=metric.get('latest_interim_growth_state','HOLD_INTERIM_PAIR_MISSING')
+              out.update(shadow_score_v2='',shadow_grade_v2='',shadow_state_v2='HOLD_MISSING_GROWTH')
+              try:rev,op,net=[float(out[k]) for k in fields]
+              except (ValueError,TypeError):return out
+              if not all(math.isfinite(x) for x in (rev,op,net)):return out
+              if min(rev,op,net)<=0:
+                  out['shadow_state_v2']='REVIEW_LATEST_GROWTH_DECLINE_OR_FLAT';return out
+              if out['latest_interim_growth_state']!='POSITIVE_ALL_THREE_RESEARCH_ONLY':return out
+              try:roe,debt,per,pbr,annual,ttm=[float(row[k]) for k in ('roe_pct','liabilities_to_owner_equity_pct','derived_per_research_only','derived_pbr_research_only','annual_profit','ttm_profit')]
+              except (KeyError,ValueError,TypeError):return out
+              if not all(math.isfinite(x) for x in (roe,debt,per,pbr,annual,ttm)) or min(per,pbr,annual,ttm)<=0 or debt<0:return out
+              growth=(10 if rev>=10 else 5)+(10 if op>=15 else 5)+(5 if net>=10 else 2)
+              score=growth+(20 if roe>=12 else 12 if roe>=8 else 0)+(20 if debt<=80 else 12 if debt<=150 else 0)+(20 if per<=12 and pbr<=1.5 else 12 if per<=20 and pbr<=3 else 0)+(15 if ttm>=annual else 8 if ttm>=annual*.85 else 0)
+              out.update(shadow_score_v2=score,shadow_grade_v2='A' if score>=85 else 'B' if score>=65 else '',shadow_state_v2='SHADOW_RESEARCH_ONLY' if score>=65 else 'SHADOW_BELOW_B')
+              return out
+
           def csvbytes(rows):
               b=io.StringIO(newline='');w=csv.DictWriter(b,fieldnames=FIELDS,lineterminator='\n');w.writeheader();w.writerows(rows);return b.getvalue().encode('utf-8-sig')
           
@@ -874,7 +939,10 @@ jobs:
                   require(len(frozen)==f['candidate_count'] and len(excluded)==e['excluded_candidate_count'] and f['authorized_trade_decisions'] is False and e['investment_decisions_authorized'] is False,'CANDIDATE_POLICY_MISMATCH')
                   market_rows=engine.read_csv(ROOT/'data/latest.csv');require(len(market_rows)==rows and len({x['ISU_CD'] for x in market_rows})==rows,'MARKET_UNIVERSE_MISMATCH')
                   ready,holds,reasons,numeric=regrade(day,market_rows,read(F/'corp_map.json'),state,link,engine,refresh,linker,n.m,frozen,excluded)
-                  data=csvbytes(ready);hold_data=payload({'market_date':day,'holds':holds});report={'state':'CANDIDATE_RESEARCH_REGRADE_PERSISTED','market_date':day,'market_rows':rows,'numeric_market_rows':numeric,'unassessed_identifier_rows':rows-numeric,'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error')),'research_ab_rows':len(ready),'new_research_ab_rows':sum(x['origin']=='NEW_RESEARCH' for x in ready),'grade_counts':dict(Counter(x['grade_research_only'] for x in ready)),'held_by_reason':reasons,'api_calls':0,'source_sha256':before,'queue_sha256':hashlib.sha256(data).hexdigest(),'hold_sha256':hashlib.sha256(hold_data).hexdigest(),'official_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'notes':['A/B research only, latest known receipt-bound values, not independently verified point-in-time filing values.','No legacy TTM, no official ratios, no buy prices. Existing grade engine owner-equity leverage is not total-equity debt ratio.','Empty queue is valid when no candidates satisfy evidence requirements.']}
+                  with metric_csv.open(encoding='utf-8-sig',newline='') as fh:metric_rows=list(csv.DictReader(fh))
+                  mm={r['code']:r for r in metric_rows};require(len(mm)==len(metric_rows)==rows and all(r['market_date']==day for r in mm.values()),'SHADOW_METRICS_SCOPE_MISMATCH')
+                  for candidate in ready:candidate.update(shadow_score(candidate,mm[candidate['code']]))
+                  data=csvbytes(ready);hold_data=payload({'market_date':day,'holds':holds});report={'state':'CANDIDATE_RESEARCH_REGRADE_PERSISTED','market_date':day,'market_rows':rows,'numeric_market_rows':numeric,'unassessed_identifier_rows':rows-numeric,'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error')),'research_ab_rows':len(ready),'new_research_ab_rows':sum(x['origin']=='NEW_RESEARCH' for x in ready),'grade_counts':dict(Counter(x['grade_research_only'] for x in ready)),'shadow_model_v2_scope':'EXISTING_RESEARCH_AB_ONLY_NOT_FINAL','shadow_grade_counts_v2':dict(Counter(x['shadow_grade_v2'] for x in ready if x['shadow_grade_v2'])),'shadow_state_counts_v2':dict(Counter(x['shadow_state_v2'] for x in ready)),'held_by_reason':reasons,'api_calls':0,'source_sha256':before,'queue_sha256':hashlib.sha256(data).hexdigest(),'hold_sha256':hashlib.sha256(hold_data).hexdigest(),'official_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'notes':['A/B research only, latest known receipt-bound values, not independently verified point-in-time filing values.','No legacy TTM, no official ratios, no buy prices. Existing grade engine owner-equity leverage is not total-equity debt ratio.','Empty queue is valid when no candidates satisfy evidence requirements.']}
                   folder=TARGET/day/hashlib.sha256(payload(report)).hexdigest();report['queue_path']=str((folder/'official_ratio_review_queue.csv').relative_to(ROOT));report['hold_path']=str((folder/'held_reasons.json').relative_to(ROOT))
                   require(before=={str(p.relative_to(ROOT)):sha(p) for p in protected+[metric_csv]},'SOURCE_MUTATED')
                   write(folder/'official_ratio_review_queue.csv',data,True);write(folder/'held_reasons.json',hold_data,True);write(folder/'status.json',payload(report),True);write(TARGET/'latest_status.json',payload(report))
