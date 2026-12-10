@@ -1,0 +1,37 @@
+{
+  "current_grade_revalidated": false,
+  "eligible_at_current_marketcap_100bn": 137,
+  "excluded_current_marketcap": [],
+  "final_buy_signals": 0,
+  "investment_decisions_authorized": false,
+  "matched_candidates": 137,
+  "missing_or_ambiguous_candidates": 0,
+  "official_market_date": "20261209",
+  "official_per_pbr_verified": false,
+  "research_candidates": 137,
+  "research_grade_counts_asof_cohort": {
+    "A": 24,
+    "B": 113
+  },
+  "research_market_date": "20261120",
+  "source_sha256": {
+    "latest_market": "0169723231bd83e7a3ae3345ff8e522ffd072d693b5d9f658623c1dbe3bfbc24",
+    "market_summary": "00ca9d2bcdd1e2c4fe85ba0bdd47e5668eb8068cede4b51082afdfd398656893",
+    "research_candidates": "3070dac2c988c4b890b8b12415b9e189e70e70131c5f5e2aed3ded73aecf43ee"
+  },
+  "state": "RESEARCH_ONLY_FULL_JOIN_VERIFIED",
+  "technical_indicators_asof": null,
+  "total_official_market_rows": 2770,
+  "unadjusted_price_direction": {
+    "down": 14,
+    "flat": 1,
+    "up": 122
+  },
+  "version": "KRX_V5_R14_DAILY_OFFICIAL_PRICE_JOIN_V1",
+  "warnings": [
+    "Research grades/scores are frozen to research_market_date; no daily grade recertification.",
+    "Price change compares raw closes and is not corporate-action adjusted.",
+    "Official PER/PBR is not certified and no executable entry prices are released.",
+    "Marketcap eligibility uses current official close-date marketcap."
+  ]
+}
