@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
-  "state": "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY",
+  "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
   "market_date": "20261209",
   "expected_market_date": "20261209",
   "evaluation_date_kst": "20261210",
-  "generated_kst": "2026-12-10T20:35:54.413883+09:00",
-  "source_commit": "79b64771b2806527c01f63433fb03b83aeadb82b",
-  "run_id": "48536951002",
+  "generated_kst": "2026-12-10T22:27:26.290552+09:00",
+  "source_commit": "748dae893bd66d3c3c853d78b992d6926a4d356b",
+  "run_id": "48556401750",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -15,9 +15,38 @@
   "financial_api_calls": 0,
   "intraday_prices_verified": false,
   "blockers": [
-    "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY"
+    "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
+    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization"
   ],
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
-  ]
+  ],
+  "full_research_run_id": "48555121013",
+  "full_research_status_sha256": "94e3d6e1e8b6420178eb7c28c2906ea4b2d03e44348145d33e9c82d7ee3b1c37",
+  "market_rows": 2770,
+  "research_grade_counts": {
+    "B": 10,
+    "A": 8
+  },
+  "same_date_complete_kis": true,
+  "share_evidence": {
+    "planned_tasks": 156,
+    "cached_tasks": 15,
+    "pending_tasks": 141,
+    "cached_positive_evidence_tasks": 14,
+    "cached_no_weighted_rows_tasks": 1,
+    "retry_cooldown_tasks": 70,
+    "stocks_all_planned_tasks_cached": 0,
+    "plan_states": {
+      "SHARE_EVIDENCE_PLANNED": 28,
+      "EXCLUDED_MARKET_CAP": 1450,
+      "HOLD_FILING_RECEIPT_MISSING": 1177,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
+      "HOLD_DISCLOSURE_OR_IDENTITY": 27,
+      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 22,
+      "HOLD_CORP_OR_BASIS_MISSING": 9
+    },
+    "share_counts_independently_verified": false,
+    "financial_api_calls": 0
+  }
 }
