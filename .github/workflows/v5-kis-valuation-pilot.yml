@@ -46,7 +46,7 @@ jobs:
       - name: Collect broker ratios and sector coverage or compare saved observations (read-only API)
         if: github.event_name != 'workflow_dispatch' || inputs.mode != 'diagnose'
         env:
-          MODE: ${{ github.event_name == 'schedule' && 'collect' || github.event_name == 'workflow_run' && 'compare' || inputs.mode }}
+          MODE: ${{ github.event_name == 'schedule' && 'collect' || github.event_name == 'workflow_run' && 'auto_catchup' || inputs.mode }}
           KIS_APP_KEY: ${{ inputs.mode != 'recover' && secrets.KIS_APP_KEY || '' }}
           KIS_APP_SECRET: ${{ inputs.mode != 'recover' && secrets.KIS_APP_SECRET || '' }}
           GH_TOKEN: ${{ github.token }}
@@ -274,6 +274,13 @@ jobs:
           def collection_window(now,session_close):
               return dt.time(16,45)<=now.astimezone(KST).time()<dt.time(18,0) and now>=session_close
 
+          def upstream_mode(now,session_close,day,previous,ref,already_archived):
+              # Retry only inside the existing approved post-close window, using the
+              # same collection path, authentication interval and immutable archive.
+              if collection_window(now,session_close) and ref in (previous,day) and not already_archived:
+                  return 'collect'
+              return 'compare'
+
           def recover():
               # Only an explicitly selected failed run from this exact workflow/repo/branch.
               rid=os.environ.get('RECOVERY_RUN_ID',''); day=os.environ.get('RECOVERY_DAY','')
@@ -348,6 +355,11 @@ jobs:
               if mode=='collect' and not collection_window(now,cal.session_close(str(local.date())).to_pydatetime()):
                   print('KIS_SKIP_OUTSIDE_POST_CLOSE_WINDOW');return
               previous=cal.previous_session(str(local.date())).strftime('%Y%m%d')
+              if mode=='auto_catchup':
+                  ref_hint=jsonread(UP/'data/summary.json').get('latest_trading_date')
+                  session=STORE/'sessions'/day
+                  mode=upstream_mode(now,cal.session_close(str(local.date())).to_pydatetime(),day,previous,ref_hint,(session/'observations.aes').exists() or (session/'observations.json').exists() or (session/'status.json').exists())
+                  print('KIS_UPSTREAM_MODE '+mode,flush=True)
               if mode=='compare' and jsonread(UP/'data/summary.json').get('latest_trading_date') not in (previous,day):
                   print('KIS_HOLD_PREVIOUS_MARKET_NOT_READY '+previous);return
               ref,rows,total=market(day,previous)
