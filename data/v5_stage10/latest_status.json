@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
-  "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261208",
-  "expected_market_date": "20261208",
-  "evaluation_date_kst": "20261209",
-  "generated_kst": "2026-12-09T18:00:59.385647+09:00",
-  "source_commit": "798c1568ef50b51cc196670d0aef6fdb9e0d11c3",
-  "run_id": "48266343473",
+  "state": "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY",
+  "market_date": "20261209",
+  "expected_market_date": "20261209",
+  "evaluation_date_kst": "20261210",
+  "generated_kst": "2026-12-10T20:35:20.340513+09:00",
+  "source_commit": "da1fb9c387e26753df431b630251b1e2f4263b5c",
+  "run_id": "48536839199",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -15,39 +15,9 @@
   "financial_api_calls": 0,
   "intraday_prices_verified": false,
   "blockers": [
-    "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
-    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization",
-    "Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot"
+    "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY"
   ],
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
-  ],
-  "full_research_run_id": "48266225932",
-  "full_research_status_sha256": "f3b927b35ceeece1bb00376d6b27af0f45c695670314d605bf4e75a7da37456a",
-  "market_rows": 2770,
-  "research_grade_counts": {
-    "B": 9,
-    "A": 8
-  },
-  "same_date_complete_kis": true,
-  "share_evidence": {
-    "planned_tasks": 140,
-    "cached_tasks": 15,
-    "pending_tasks": 125,
-    "cached_positive_evidence_tasks": 14,
-    "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 70,
-    "stocks_all_planned_tasks_cached": 0,
-    "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 22,
-      "EXCLUDED_MARKET_CAP": 1454,
-      "HOLD_FILING_RECEIPT_MISSING": 1175,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
-      "HOLD_DISCLOSURE_OR_IDENTITY": 27,
-      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 26,
-      "HOLD_CORP_OR_BASIS_MISSING": 9
-    },
-    "share_counts_independently_verified": false,
-    "financial_api_calls": 0
-  }
+  ]
 }
