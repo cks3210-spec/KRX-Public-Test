@@ -306,6 +306,28 @@ jobs:
                   attempts[key]={'checked_market_date':day,'retry_after_market_date':ymd(date(day)+dt.timedelta(days=30)),'receipt_count':len(events),'complete':True}
               return queried,new
           
+          def promotion_proof_reason(p,day,rows,run_id):
+              # A prior public-data writer can advance the market date before this
+              # promotion repairs the official ledger and financial date. In that
+              # case promoted_dates is empty even when the promotion is complete.
+              if not run_id or str(p.get('run_id'))!=run_id:return 'PROMOTION_RUN_ID_MISMATCH'
+              if p.get('state')!='MARKET_AND_FINANCIAL_PERSISTED':return 'PROMOTION_NOT_PERSISTED'
+              if not all(p.get(k) is True for k in ('market_committed','financial_committed','market_persisted')):return 'PROMOTION_COMMIT_PROOF_MISSING'
+              if any(p.get(k)!=day for k in ('market_date','ledger_date','financial_date')):return 'PROMOTION_DATE_MISMATCH'
+              if p.get('market_rows')!=rows or p.get('official_archive')!=f'data/v5_official_market_archive/{day}.csv':return 'PROMOTION_ARCHIVE_OR_COUNT_MISMATCH'
+              if p.get('investment_decisions_authorized') is not False or p.get('final_buy_signals')!=0:return 'PROMOTION_UNEXPECTED_AUTHORIZATION'
+              return ''
+
+          def verify_promoted_inputs(root,day,rows,expected_cache_records):
+              # The artifact is not a substitute for current committed inputs.
+              def normal(p):return p.read_bytes().replace(b'\r\n',b'\n')
+              market=root/'data/latest.csv';archive=root/'data/v5_official_market_archive'/f'{day}.csv'
+              if not archive.is_file() or normal(market)!=normal(archive):raise ValueError('PROMOTION_MARKET_ARCHIVE_MISMATCH')
+              if (root/'data/v5_integrated/last_market_date.txt').read_text().strip()!=day:raise ValueError('PROMOTION_LEDGER_DATE_MISMATCH')
+              status=read(root/'data/v5_financial_m/status.json');cache=read(root/'data/v5_financial_m/dart_financial_cache.json')
+              if status.get('market_date')!=day or status.get('official_market_date')!=day or status.get('official_market_source_rows')!=rows or status.get('cache_records')!=len(cache) or expected_cache_records!=len(cache):raise ValueError('PROMOTION_FINANCIAL_SNAPSHOT_MISMATCH')
+              if status.get('investment_decisions_authorized') is not False or status.get('final_buy_signals')!=0:raise ValueError('PROMOTION_FINANCIAL_AUTHORIZATION_INVALID')
+
           def main():
               OUT.mkdir(parents=True,exist_ok=True)
               report={'state':'RUNNING','api_calls':0,'investment_decisions_authorized':False,'financial_disclosure_asof_verified':False,'final_buy_signals':0,'canonical_cache_modified':False}
@@ -314,8 +336,11 @@ jobs:
               day,rows=n.official_market_snapshot();report.update(market_date=day,market_rows=rows)
               if os.getenv('GITHUB_EVENT_NAME')=='workflow_run':
                   p=read(Path('/tmp/r14-promotion-evidence/status.json'))
-                  if p.get('state')!='MARKET_AND_FINANCIAL_PERSISTED' or p.get('market_date')!=day or p.get('financial_date')!=day or not p.get('promoted_dates') or str(p.get('run_id'))!=os.environ.get('PROMOTION_RUN_ID'):
-                      report['state']='SKIPPED_NO_NEW_VERIFIED_PROMOTION';log();return
+                  why=promotion_proof_reason(p,day,rows,os.environ.get('PROMOTION_RUN_ID',''))
+                  if why:
+                      report.update(state='SKIPPED_NO_NEW_VERIFIED_PROMOTION',promotion_hold_reason=why);log();return
+                  verify_promoted_inputs(ROOT,day,rows,p.get('financial_cache_records'))
+                  report['promotion_evidence']='VERIFIED_NEW_PROMOTION' if p.get('promoted_dates') else 'VERIFIED_EXISTING_MARKET_LEDGER_FINANCIAL_REPAIR'
               state=read(STATE) if STATE.exists() else {'schema':1,'receipts':{},'scanned_through':None,'last_attempt_market_date':None}
               if state.get('schema')!=1 or not isinstance(state.get('receipts'),dict): raise ValueError('INVALID_REFRESH_STATE')
               if os.getenv('R14_REFRESH_MODE')=='rebuild_saved':
