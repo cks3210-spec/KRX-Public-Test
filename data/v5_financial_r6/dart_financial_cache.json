@@ -2777,8 +2777,8 @@
     "assets": "1640899945990",
     "liabilities": "747094028193",
     "corp_code": "00101488",
-    "checked_at_kst": "2026-12-03T07:03:42.445641+09:00",
-    "asof_market_date": "20261201"
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
   },
   "009470": {
     "state": "FINANCIAL_FIELDS_FOUND",
@@ -3697,8 +3697,8 @@
     "assets": "106908765340",
     "liabilities": "31252173463",
     "corp_code": "00164618",
-    "checked_at_kst": "2026-12-03T07:03:42.445641+09:00",
-    "asof_market_date": "20261201"
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
   },
   "016800": {
     "state": "FINANCIAL_FIELDS_FOUND",
@@ -3794,8 +3794,8 @@
     "assets": "994149382670",
     "liabilities": "738289174877",
     "corp_code": "00108612",
-    "checked_at_kst": "2026-12-03T07:03:42.445641+09:00",
-    "asof_market_date": "20261201"
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
   },
   "017890": {
     "state": "FINANCIAL_FIELDS_FOUND",
@@ -4241,5 +4241,47 @@
     "corp_code": "00102618",
     "checked_at_kst": "2026-12-03T07:03:42.445641+09:00",
     "asof_market_date": "20261201"
+  },
+  "010280": {
+    "state": "FINANCIAL_FIELDS_FOUND",
+    "year": "2026",
+    "report": "11014",
+    "fs_div": "CFS",
+    "profit": "11286416787",
+    "equity": "126590136246",
+    "revenue": "133780151247",
+    "assets": "306678583874",
+    "liabilities": "179978541873",
+    "corp_code": "00138303",
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
+  },
+  "012320": {
+    "state": "FINANCIAL_FIELDS_FOUND",
+    "year": "2026",
+    "report": "11014",
+    "fs_div": "CFS",
+    "profit": "-2738620653",
+    "equity": "494907713855",
+    "revenue": "70746479782",
+    "assets": "609907547864",
+    "liabilities": "112283099061",
+    "corp_code": "00143527",
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
+  },
+  "021820": {
+    "state": "FINANCIAL_FIELDS_FOUND",
+    "year": "2026",
+    "report": "11014",
+    "fs_div": "CFS",
+    "profit": "1755004218",
+    "equity": "679162630062",
+    "revenue": "38386118125",
+    "assets": "863607047373",
+    "liabilities": "93157018477",
+    "corp_code": "00134316",
+    "checked_at_kst": "2026-12-10T23:52:03.875000+09:00",
+    "asof_market_date": "20261209"
   }
 }
