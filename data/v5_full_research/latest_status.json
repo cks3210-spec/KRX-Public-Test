@@ -1,82 +1,76 @@
 {
-  "market_date": "20261209",
-  "scope_sha256": "094f99f112f8ed7ea5a4a8529e804cd400b28ba6212a4d2ad8cac2b418963e23",
+  "market_date": "20261210",
+  "scope_sha256": "d1c1fc4f6065287a5a9cc93799f63935ff092170c5f32c2c7a105cc73edb79dc",
   "market_rows": 2770,
   "scope_counts": {
-    "EVALUATE_COMMON_STOCK_RESEARCH_ONLY": 1263,
-    "EXCLUDED_MARKET_CAP": 1450,
+    "EVALUATE_COMMON_STOCK_RESEARCH_ONLY": 1266,
+    "EXCLUDED_MARKET_CAP": 1447,
     "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
   },
   "evaluation_counts": {
-    "HOLD_QUALITY_REVIEW": 16,
-    "EXCLUDED_MARKET_CAP": 1450,
-    "HOLD_NO_VERIFIED_FAIR_PRICE": 7,
-    "HOLD_SCORE_NONPOSITIVE_OR_CONFLICTING_EVIDENCE": 1,
+    "HOLD_QUALITY_REVIEW": 17,
+    "EXCLUDED_MARKET_CAP": 1447,
+    "HOLD_NO_VERIFIED_FAIR_PRICE": 8,
+    "HOLD_SCORE_NONPOSITIVE_OR_CONFLICTING_EVIDENCE": 3,
     "HOLD_SCORE_EVIDENCE_MISSING": 1,
-    "HOLD_SCORE_RECEIPT_EVIDENCE": 1238,
+    "HOLD_SCORE_RECEIPT_EVIDENCE": 1237,
     "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
   },
   "research_grade_counts": {
-    "B": 10,
-    "A": 8
+    "B": 12,
+    "A": 7
   },
   "final_ab_count": 0,
   "performance_counts": {
-    "MATURED_UNADJUSTED_RESEARCH_ONLY": 23,
-    "PENDING_HORIZON": 139,
+    "MATURED_UNADJUSTED_RESEARCH_ONLY": 38,
+    "PENDING_HORIZON": 124,
     "PENDING_ENTRY": 54
   },
   "investment_decisions_authorized": false,
   "final_buy_signals": 0,
   "state": "FULL_SCOPE_RESEARCH_ONLY",
-  "same_date_complete_kis": true,
+  "same_date_complete_kis": false,
   "stage_counts": {
     "financial": {
-      "REVIEW_GROWTH_OR_HEALTH_RISK": 19,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY": 7,
+      "REVIEW_GROWTH_OR_HEALTH_RISK": 23,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY": 8,
       "REVIEW_INCOMPLETE_OR_WEAK_QUALITY": 3,
-      "HOLD_ANNUAL_RECEIPT_EVIDENCE": 1207,
+      "HOLD_ANNUAL_RECEIPT_EVIDENCE": 1205,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_DISCLOSURE_OR_IDENTITY": 27
     },
     "kis": {
-      "HOLD_CLOSE_MISMATCH": 1011,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
-      "HOLD_KIS_IDENTIFIER_UNSUPPORTED": 20,
-      "KIS_PROVISIONAL_LINK_RESEARCH_ONLY": 167,
-      "HOLD_NONPOSITIVE_OR_MISSING_RATIO": 64,
-      "HOLD_SECTOR_MISSING": 1
-    },
-    "krx_close_ratio_research": {
-      "KRX_CLOSE_RATIO_HYPOTHESIS_ONLY": 865,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_NONPOSITIVE_OR_MISSING_INPUT": 378,
+      "WAIT_FOR_SAME_DATE_KIS_ARCHIVE": 1246,
+      "EXCLUDED_MARKET_CAP": 1447,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_KIS_IDENTIFIER_UNSUPPORTED": 20
     },
-    "krx_close_mismatch_research_hypotheses": 697,
+    "krx_close_ratio_research": {
+      "HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED": 1246,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
+      "HOLD_KIS_IDENTIFIER_UNSUPPORTED": 20
+    },
+    "krx_close_mismatch_research_hypotheses": 0,
     "sector": {
-      "HOLD_SECTOR_OR_RATIO_EVIDENCE": 1263,
-      "EXCLUDED_MARKET_CAP": 1450,
+      "HOLD_SECTOR_OR_RATIO_EVIDENCE": 1266,
+      "EXCLUDED_MARKET_CAP": 1447,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
     },
     "grade": {
-      "HOLD_QUALITY_REVIEW": 16,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_NO_VERIFIED_FAIR_PRICE": 7,
-      "HOLD_SCORE_NONPOSITIVE_OR_CONFLICTING_EVIDENCE": 1,
+      "HOLD_QUALITY_REVIEW": 17,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_NO_VERIFIED_FAIR_PRICE": 8,
+      "HOLD_SCORE_NONPOSITIVE_OR_CONFLICTING_EVIDENCE": 3,
       "HOLD_SCORE_EVIDENCE_MISSING": 1,
-      "HOLD_SCORE_RECEIPT_EVIDENCE": 1238,
+      "HOLD_SCORE_RECEIPT_EVIDENCE": 1237,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
     },
     "ratio_evidence": {
-      "HOLD_KIS_ARITHMETIC_OR_DATE": 1096,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
-      "HOLD_RECEIPT_BOUND_FINANCIALS": 159,
-      "HOLD_SHARE_OR_POSITIVE_FINANCIAL_INPUT_MISSING": 8
+      "HOLD_KIS_ARITHMETIC_OR_DATE": 1266,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
     },
     "ratio_numeric_matches": {
       "annual_eps_numeric_match": 0,
@@ -84,58 +78,58 @@
       "bps_numeric_match": 0
     },
     "valuation_sensitivity": {
-      "HOLD_SENSITIVITY_NUMERIC_EVIDENCE": 1263,
-      "EXCLUDED_MARKET_CAP": 1450,
+      "HOLD_SENSITIVITY_NUMERIC_EVIDENCE": 1266,
+      "EXCLUDED_MARKET_CAP": 1447,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
     },
     "reviewed_screen": {
-      "HOLD_RATIO_OR_REVIEW_EVIDENCE": 1096,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
-      "HOLD_INDEPENDENT_REVIEW_MISSING": 167
+      "HOLD_RATIO_OR_REVIEW_EVIDENCE": 1266,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57
     },
     "reviewed_screen_grade_counts": {},
     "latest_interim_growth_research": {
-      "HOLD_INTERIM_PAIR_MISSING": 1237,
+      "HOLD_INTERIM_PAIR_MISSING": 1235,
       "POSITIVE_ALL_THREE_RESEARCH_ONLY": 14,
-      "HOLD_INTERIM_ACCOUNT_OR_BASE_MISSING": 5,
-      "REVIEW_REVENUE_OR_OPERATING_DECLINE": 7
+      "HOLD_INTERIM_ACCOUNT_OR_BASE_MISSING": 8,
+      "REVIEW_REVENUE_OR_OPERATING_DECLINE": 9
     }
   },
-  "snapshot_state": "NEW_SNAPSHOT_ENCRYPTED",
+  "snapshot_state": "HOLD_SAME_DATE_COMPLETE_KIS_REQUIRED",
   "financial_api_calls": 0,
   "blockers": [
     "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
-    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization"
+    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization",
+    "Same-date KIS archive missing or partial; financial research only; no new investment snapshot"
   ],
   "review_state": "NO_INDEPENDENT_REVIEW_BUNDLE",
   "reviewed_screen_count": 0,
   "reviewed_screen_grade_counts": {},
   "share_evidence": {
-    "planned_tasks": 156,
-    "cached_tasks": 15,
-    "pending_tasks": 141,
-    "cached_positive_evidence_tasks": 14,
+    "planned_tasks": 170,
+    "cached_tasks": 14,
+    "pending_tasks": 156,
+    "cached_positive_evidence_tasks": 13,
     "cached_no_weighted_rows_tasks": 1,
     "retry_cooldown_tasks": 70,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 28,
-      "EXCLUDED_MARKET_CAP": 1450,
-      "HOLD_FILING_RECEIPT_MISSING": 1177,
+      "SHARE_EVIDENCE_PLANNED": 34,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_FILING_RECEIPT_MISSING": 1179,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_DISCLOSURE_OR_IDENTITY": 27,
-      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 22,
+      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 17,
       "HOLD_CORP_OR_BASIS_MISSING": 9
     },
     "share_counts_independently_verified": false,
     "financial_api_calls": 0
   },
   "filing_inventory_complete": true,
-  "filing_scanned_through": "20261209",
+  "filing_scanned_through": "20261210",
   "schema_version": 1,
-  "input_fingerprint": "27a844f0a12c47a0aca29bc3a9e75b534b3210f6097011ad5970fa95416d212b",
-  "run_id": "48555121013",
-  "source_commit": "88ad0a8a0d9d6c51366cacbcadf3d33ccadefca6",
-  "generated_kst": "2026-12-10T22:26:56.780482+09:00"
+  "input_fingerprint": "b11f01bbea22bb7a53db118076acc1c5a02a6699a96f5f4cc696ae5563504da0",
+  "run_id": "48780341396",
+  "source_commit": "f098243a42d3ece929a13b58a02e4b554dab29ef",
+  "generated_kst": "2026-12-11T21:20:13.813763+09:00"
 }
