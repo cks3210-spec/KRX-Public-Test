@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
-  "state": "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY",
-  "market_date": "20261209",
+  "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
+  "market_date": "20261210",
   "expected_market_date": "20261210",
   "evaluation_date_kst": "20261211",
-  "generated_kst": "2026-12-11T09:47:00.139370+09:00",
-  "source_commit": "d860564a92c81197ffd7aceac375c74a92ff89fd",
-  "run_id": "48684546165",
+  "generated_kst": "2026-12-11T21:21:20.226376+09:00",
+  "source_commit": "683639d21fa8e22a39fe116853ca0f16873a3ff0",
+  "run_id": "48781510069",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -15,9 +15,39 @@
   "financial_api_calls": 0,
   "intraday_prices_verified": false,
   "blockers": [
-    "HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY"
+    "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
+    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization",
+    "Same-date KIS archive missing or partial; financial research only; no new investment snapshot"
   ],
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
-  ]
+  ],
+  "full_research_run_id": "48780341396",
+  "full_research_status_sha256": "ef4ce3a1027334e1dd6ee2a1ea2bf7f8fe178c0e59174178a84251d00d637e83",
+  "market_rows": 2770,
+  "research_grade_counts": {
+    "B": 12,
+    "A": 7
+  },
+  "same_date_complete_kis": false,
+  "share_evidence": {
+    "planned_tasks": 170,
+    "cached_tasks": 14,
+    "pending_tasks": 156,
+    "cached_positive_evidence_tasks": 13,
+    "cached_no_weighted_rows_tasks": 1,
+    "retry_cooldown_tasks": 70,
+    "stocks_all_planned_tasks_cached": 0,
+    "plan_states": {
+      "SHARE_EVIDENCE_PLANNED": 34,
+      "EXCLUDED_MARKET_CAP": 1447,
+      "HOLD_FILING_RECEIPT_MISSING": 1179,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
+      "HOLD_DISCLOSURE_OR_IDENTITY": 27,
+      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 17,
+      "HOLD_CORP_OR_BASIS_MISSING": 9
+    },
+    "share_counts_independently_verified": false,
+    "financial_api_calls": 0
+  }
 }
