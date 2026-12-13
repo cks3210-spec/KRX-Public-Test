@@ -1,7 +1,18 @@
 {
   "market_date": "20261211",
-  "state": "ATTEMPT_RESERVED",
+  "state": "ATTEMPT_FINISHED",
   "max_calls": 200,
   "run_id": "49179447238",
-  "reserved_kst": "2026-12-14T08:33:57.559394+09:00"
+  "reserved_kst": "2026-12-14T08:33:57.559394+09:00",
+  "planned_tasks": 182,
+  "api_calls": 37,
+  "cache_updates": 2,
+  "collection_counts": {
+    "PENDING_RETRY_COOLDOWN": 67,
+    "CACHE_REUSED": 11,
+    "HOLD_XML_PARSE_INCOMPLETE": 34,
+    "ENDING_COMMON_SHARE_CANDIDATE": 2,
+    "HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS": 1,
+    "PENDING_BUDGET_OR_STOP": 67
+  }
 }
