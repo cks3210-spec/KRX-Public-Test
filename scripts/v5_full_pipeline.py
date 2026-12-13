@@ -171,11 +171,69 @@ def history(root,day,market,snapshots):
     return sessions,prices,{'rolling_history_latest':max(seen) if seen else None,'source_sha256':source,'independent_price_provenance_verified':False}
 
 
+def reconcile_delayed_scope(root,day,market,archive):
+    """Validate coverage of an immutable stale-scope capture, in memory only.
+
+    A successful reconciliation is coverage evidence, never verification of
+    the accounting basis, ratios, security class or investment suitability.
+    Any new/removed/renamed numeric security or invalid observation stays partial.
+    """
+    result={'state':'NOT_STALE_SCOPE_CAPTURE','source_state':archive.get('state') if archive else None,
+            'market_date':day,'api_calls':0,'official_ratios_verified':False}
+    if not archive or archive.get('scope_capture_state')!='STALE_VERIFIED_UNIVERSE_RESEARCH_ONLY':return archive,result
+    result['state']='HOLD_STALE_SCOPE_UNRECONCILED'
+    ref=archive.get('universe_reference_date','');prev=archive.get('expected_previous_session','')
+    result.update(universe_reference_date=ref,expected_previous_session=prev)
+    def hold(reason):
+        return archive,{**result,'reason':reason}
+    if not (archive.get('state')=='KIS_BROKER_PARTIAL_CHECKPOINT' and archive.get('observation_session')==day
+            and archive.get('scope_capture_complete') is True and archive.get('failed_codes')==0 and not archive.get('stop_reason')
+            and isinstance(ref,str) and isinstance(prev,str) and re.fullmatch(r'20\d{6}',ref) and re.fullmatch(r'20\d{6}',prev) and ref<prev<day):return hold('CAPTURE_INCOMPLETE_OR_INVALID')
+    # Verify actual exchange sessions, not calendar-day arithmetic or the
+    # producer's assertion alone. Fail closed on an invalid or stale calendar.
+    try:
+        if sessions_between(ref,day)!=[ref,prev,day]:return hold('REFERENCE_SESSION_SEQUENCE_MISMATCH')
+    except (ValueError,TypeError,OverflowError):return hold('REFERENCE_SESSION_SEQUENCE_INVALID')
+    base=root/'data/v5_official_market_archive'; source=base/f'{ref}.csv'; current=base/f'{day}.csv'
+    if not source.is_file() or not current.is_file():return hold('OFFICIAL_ARCHIVE_MISSING')
+    if file_sha(source)!=archive.get('reference_archive_sha256'):return hold('REFERENCE_ARCHIVE_HASH_MISMATCH')
+    def scope_identity(rows,date):
+        ids={}; numeric={}
+        for r in rows:
+            c=r.get('ISU_CD'); m=r.get('MARKET'); n=r.get('ISU_NM')
+            if not (r.get('BAS_DD')==date and isinstance(c,str) and re.fullmatch(r'[A-Z0-9]{6}',c) and m in ('KOSPI','KOSDAQ') and isinstance(n,str) and n.strip() and c not in ids):return None
+            ids[c]=(m,n.strip())
+            if re.fullmatch(r'\d{6}',c):numeric[c]=ids[c]
+        return (ids,numeric) if numeric else None
+    before=scope_identity(csv_rows(source),ref); official=scope_identity(csv_rows(current),day); latest=scope_identity(market,day)
+    if before is None or official is None or latest!=official:return hold('OFFICIAL_SCOPE_IDENTITY_INVALID')
+    old_ids,old_numeric=before; new_ids,new_numeric=official;obs=archive.get('observations')
+    result.update(source_archive_sha256=file_sha(source),official_archive_sha256=file_sha(current),
+                  source_numeric_rows=len(old_numeric),official_numeric_rows=len(new_numeric),
+                  missing_numeric_codes=len(set(new_numeric)-set(old_numeric)),extra_numeric_codes=len(set(old_numeric)-set(new_numeric)),
+                  changed_numeric_identities=sum(old_numeric[c]!=new_numeric[c] for c in set(old_numeric)&set(new_numeric)))
+    if old_numeric!=new_numeric:return hold('NUMERIC_UNIVERSE_CHANGED')
+    if not (isinstance(obs,dict) and set(obs)==set(new_numeric) and archive.get('market_rows')==len(old_ids)
+            and archive.get('eligible_code_rows')==archive.get('requested')==archive.get('successful_quotes')==len(new_numeric)):
+        return hold('OBSERVATION_COVERAGE_MISMATCH')
+    for q in obs.values():
+        try:
+            t=dt.datetime.fromisoformat(q['observed_at_kst'])
+            valid=t.utcoffset()==dt.timedelta(hours=9) and t.strftime('%Y%m%d')==day
+        except (KeyError,ValueError,TypeError,AttributeError):valid=False
+        if not valid or q.get('ratio_effective_date_verified') is not False or q.get('official_krx_per_pbr_verified') is not False:return hold('OBSERVATION_DATE_OR_PROVENANCE_INVALID')
+    # Do not edit the authenticated archive or claim any ratio/close match.
+    # Downstream arithmetic and independently reviewed evidence gates remain unchanged.
+    result['state']='RECONCILED_EXACT_NUMERIC_UNIVERSE_RESEARCH_ONLY'
+    return {**archive,'state':'KIS_BROKER_COLLECTION_COMPLETE','original_capture_state':archive['state'],'scope_reconciliation_state':result['state']},result
+
+
 def run(root,out,persist=False):
     root=root.resolve();scope,metrics,links,holds,hashes_=load_sources(root);day=scope['market_date']
     market=csv_rows(root/'data/latest.csv');model=reader(root);key=os.environ.get('KIS_DATA_ARCHIVE_KEY','')
     p=root/'data/v5_kis_valuation/sessions'/day/'observations.aes';archive=None
     if p.is_file():archive=model['load_broker'](p,day,key)
+    archive,kis_reconciliation=reconcile_delayed_scope(root,day,market,archive)
     cache=root/CACHE_REL;entries=load_cache(cache,key) if cache.is_file() else {}
     reviewed,state,_=reviewed_bundle(root,day)
     reviews,review_status=load_reviews(root,day,key)
@@ -205,6 +263,8 @@ def run(root,out,persist=False):
                   source_sha256=hashes_)
     eligible={r['code'] for r in scope['rows'] if r['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'}
     counts['latest_interim_growth_research']=dict(Counter(r.get('latest_interim_growth_state') or 'HOLD_INTERIM_METRICS_NOT_AVAILABLE' for r in metrics if r['code'] in eligible))
+    report['kis_scope_reconciliation']=kis_reconciliation
+    if kis_reconciliation['state']=='HOLD_STALE_SCOPE_UNRECONCILED':report['blockers'].append('KIS delayed-scope capture not reconciled; no complete coverage claim')
     report['filing_inventory_complete']=inventory
     report['filing_scanned_through']=links.get('filing_scanned_through')
     if not inventory:report['blockers'].append('Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot')
@@ -219,7 +279,53 @@ def run(root,out,persist=False):
     print(json.dumps(report,ensure_ascii=False))
 
 
+def delayed_scope_self_test():
+    from copy import deepcopy
+    fields=['BAS_DD','ISU_CD','ISU_NM','MARKET','TDD_CLSPRC']
+    with TemporaryDirectory() as d:
+        root=Path(d);base=root/'data/v5_official_market_archive';base.mkdir(parents=True)
+        day,prev,ref='20261211','20261210','20261209'
+        def rows(date):
+            return [dict(zip(fields,[date,'000001','fixture A','KOSPI','1000'])),
+                    dict(zip(fields,[date,'000002','fixture B','KOSDAQ','1000']))]
+        def save(date,rs):
+            with (base/f'{date}.csv').open('w',encoding='utf-8',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rs)
+        old=rows(ref);now=rows(day);save(ref,old);save(day,now)
+        a={'state':'KIS_BROKER_PARTIAL_CHECKPOINT','scope_capture_state':'STALE_VERIFIED_UNIVERSE_RESEARCH_ONLY',
+           'observation_session':day,'expected_previous_session':prev,'universe_reference_date':ref,
+           'scope_capture_complete':True,'failed_codes':0,'stop_reason':'','market_rows':2,'eligible_code_rows':2,
+           'requested':2,'successful_quotes':2,'reference_archive_sha256':file_sha(base/f'{ref}.csv'),
+           'observations':{r['ISU_CD']:{'observed_at_kst':'2026-12-11T16:50:00+09:00','ratio_effective_date_verified':False,'official_krx_per_pbr_verified':False} for r in now}}
+        original=deepcopy(a)
+        def check(capture,expected,market=None):
+            got,proof=reconcile_delayed_scope(root,day,now if market is None else market,capture)
+            if expected=='PASS':
+                assert proof['state']=='RECONCILED_EXACT_NUMERIC_UNIVERSE_RESEARCH_ONLY' and got['state']=='KIS_BROKER_COLLECTION_COMPLETE'
+            else:
+                assert got==capture and proof.get('reason')==expected,(proof,expected)
+            assert proof['official_ratios_verified'] is False
+        check(a,'PASS');assert a==original
+        check({**a,'scope_capture_complete':False},'CAPTURE_INCOMPLETE_OR_INVALID')
+        check({**a,'failed_codes':1},'CAPTURE_INCOMPLETE_OR_INVALID')
+        check({**a,'stop_reason':'TIME_BUDGET'},'CAPTURE_INCOMPLETE_OR_INVALID')
+        check({**a,'observation_session':prev},'CAPTURE_INCOMPLETE_OR_INVALID')
+        check({**a,'expected_previous_session':'20261208'},'CAPTURE_INCOMPLETE_OR_INVALID')
+        check({**a,'universe_reference_date':'20261207'},'REFERENCE_SESSION_SEQUENCE_MISMATCH')
+        check({**a,'reference_archive_sha256':'wrong'},'REFERENCE_ARCHIVE_HASH_MISMATCH')
+        check({**a,'successful_quotes':1},'OBSERVATION_COVERAGE_MISMATCH')
+        check({**a,'observations':{'000001':a['observations']['000001']}},'OBSERVATION_COVERAGE_MISMATCH')
+        x=deepcopy(a);x['observations']['000001']['observed_at_kst']='2026-12-12T00:01:00+09:00';check(x,'OBSERVATION_DATE_OR_PROVENANCE_INVALID')
+        x=deepcopy(a);x['observations']['000001']['official_krx_per_pbr_verified']=True;check(x,'OBSERVATION_DATE_OR_PROVENANCE_INVALID')
+        x=deepcopy(now);x[0]['ISU_NM']='Changed';save(day,x);check(a,'NUMERIC_UNIVERSE_CHANGED',x)
+        save(day,now);check(a,'OFFICIAL_SCOPE_IDENTITY_INVALID',now[:1])
+        (base/f'{day}.csv').unlink();check(a,'OFFICIAL_ARCHIVE_MISSING');save(day,now)
+        assert reconcile_delayed_scope(root,day,now,None)[1]['state']=='NOT_STALE_SCOPE_CAPTURE'
+    print('DELAYED_SCOPE_RECONCILIATION_SELF_TEST_PASS 16')
+
+
 def self_test(root):
+    delayed_scope_self_test()
     from v5_evaluation_scope import build_scope
     day='20261126';codes=[str(i).zfill(6) for i in range(1,11)]
     market=[{'ISU_CD':c,'BAS_DD':day,'MKTCAP':'1' if i==9 else '100000000000','MARKET':'KOSPI','TDD_CLSPRC':'1000'} for i,c in enumerate(codes)]
