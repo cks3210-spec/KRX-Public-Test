@@ -76,19 +76,21 @@ jobs:
           # Direct R14 fan-out can start before shares. Keep the morning trigger because
           # chained workflow_run depth is limited. Fetch fresh inputs before computing.
           until=time.monotonic()+2100
-          while share_state() not in terminal:
+          while True:
+              refresh()
               try:active=shares_active()
               except Exception:finish('HOLD_SHARE_RUN_STATE_UNAVAILABLE '+day)
+              state=share_state()
+              if not active and state in terminal:break
               if time.monotonic()>=until:
                   if active:finish('HOLD_SHARE_COLLECTION_RUNNING '+day)
                   print('SHARE_EVIDENCE_NOT_FINISHED_RESEARCH_ONLY '+day);break
               if not active and os.environ.get('GITHUB_EVENT_NAME')=='workflow_dispatch':break
-              time.sleep(20);refresh()
+              time.sleep(20)
           refresh()
-          if share_state() not in terminal:
-              try:
-                  if shares_active():finish('HOLD_SHARE_COLLECTION_RUNNING '+day)
-              except Exception:finish('HOLD_SHARE_RUN_STATE_UNAVAILABLE '+day)
+          try:active=shares_active()
+          except Exception:finish('HOLD_SHARE_RUN_STATE_UNAVAILABLE '+day)
+          if active:finish('HOLD_SHARE_COLLECTION_RUNNING '+day)
           s=read(Path('data/summary.json'));m=read(base/'metrics/latest_status.json');q=read(base/'candidate_regrade/latest_status.json')
           if not (s['latest_trading_date']==m['market_date']==q['market_date']==day):finish('HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY '+day)
           broker=Path('data/v5_kis_valuation/sessions')/day
@@ -151,6 +153,9 @@ jobs:
           # Explicit allowlist: no individual stock data, prices, ratio values, or research performance values.
           keys=('market_date','scope_sha256','market_rows','scope_counts','evaluation_counts','research_grade_counts','final_ab_count','performance_counts','investment_decisions_authorized','final_buy_signals','state','same_date_complete_kis','stage_counts','snapshot_state','financial_api_calls','blockers','review_state','reviewed_screen_count','reviewed_screen_grade_counts','share_evidence','filing_inventory_complete','filing_scanned_through')
           out={k:s[k] for k in keys}
+          counts=s['stage_counts']; reasons=counts['annual_link_diagnostics']; blocked=counts['annual_link_diagnostic_rows']
+          if type(blocked) is not int or blocked<0 or blocked!=counts['financial'].get('HOLD_ANNUAL_RECEIPT_EVIDENCE',0):raise ValueError('ANNUAL_DIAGNOSTIC_COUNT_MISMATCH')
+          if not isinstance(reasons,dict) or any(not isinstance(k,str) or not k.isascii() or not k.replace('_','').isalnum() or type(v) is not int or not 0<v<=blocked for k,v in reasons.items()) or sum(reasons.values())<blocked:raise ValueError('ANNUAL_DIAGNOSTIC_INVALID')
           # Retain aggregate-only coverage evidence. No per-security observations.
           proof=s.get('kis_scope_reconciliation')
           if proof is not None:
