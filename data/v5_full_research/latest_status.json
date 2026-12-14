@@ -116,11 +116,11 @@
   "reviewed_screen_grade_counts": {},
   "share_evidence": {
     "planned_tasks": 182,
-    "cached_tasks": 13,
-    "pending_tasks": 169,
+    "cached_tasks": 12,
+    "pending_tasks": 170,
     "cached_positive_evidence_tasks": 12,
-    "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 102,
+    "cached_no_weighted_rows_tasks": 0,
+    "retry_cooldown_tasks": 22,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
       "SHARE_EVIDENCE_PLANNED": 40,
@@ -145,8 +145,8 @@
     "official_ratios_verified": false
   },
   "schema_version": 1,
-  "input_fingerprint": "8a5bf16adbb8bbe95221ce74c8cff18cde8c84c96c2387fa41a7a852c12d7d45",
-  "run_id": "49292268940",
-  "source_commit": "b2ea2f2569adfcc0a24e3fbfbf15a64777613d04",
-  "generated_kst": "2026-12-14T22:02:22.736134+09:00"
+  "input_fingerprint": "c69b95e4f87c990cf309dd75d256919155059c5f4d75770f7460fd10f8f894a6",
+  "run_id": "49313645802",
+  "source_commit": "8ae23b02eca91f487fb8f2047a62fb32ee4257ac",
+  "generated_kst": "2026-12-14T23:49:56.092772+09:00"
 }
