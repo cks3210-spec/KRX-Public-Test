@@ -93,6 +93,33 @@ def load_sources(root):
     return scope,metrics,link,hold['holds'],hashes
 
 
+def annual_diagnostics(m, candidates, decisions, day, matched_count):
+    """Diagnostic only: never promote a record or infer missing disclosure evidence."""
+    flags=[]
+    annual=[(k,x) for k,x in candidates if x.get('period')=='annual']
+    if not m.get('annual_receipt'): flags.append('METRIC_RECEIPT_MISSING')
+    elif not receipt_ok(m['annual_receipt'],day): flags.append('METRIC_RECEIPT_INVALID_OR_FUTURE')
+    if not m.get('year'): flags.append('METRIC_YEAR_MISSING')
+    if not m.get('corp_code'): flags.append('METRIC_CORP_MISSING')
+    if m.get('fs_div')=='OFS': flags.append('OFS_REVIEW_REQUIRED')
+    elif m.get('fs_div')!='CFS': flags.append('METRIC_BASIS_MISSING_OR_UNSUPPORTED')
+    if m.get('annual_source')!='RECEIPT_BOUND_ARCHIVE_RESEARCH_ONLY': flags.append('METRIC_SOURCE_NOT_RECEIPT_BOUND')
+    if not annual: flags.append('ANNUAL_INPUT_NOT_IN_LINK')
+    else:
+        checks=[('INPUT_RECEIPT_MISMATCH',lambda k,x: x.get('receipt')==m.get('annual_receipt')),
+                ('INPUT_YEAR_MISMATCH',lambda k,x: str(x.get('year'))==m.get('year')),
+                ('INPUT_CORP_MISMATCH',lambda k,x: x.get('corp_code')==m.get('corp_code')),
+                ('INPUT_BASIS_MISMATCH',lambda k,x: x.get('fs_div')==m.get('fs_div')=='CFS'),
+                ('INPUT_AMOUNT_BASIS_MISMATCH',lambda k,x: x.get('amount_basis')=='ANNUAL'),
+                ('INPUT_RECEIPT_INVALID_OR_FUTURE',lambda k,x: receipt_ok(x.get('receipt'),day)),
+                ('DECISION_RECEIPT_MISMATCH',lambda k,x: decisions.get(k,{}).get('receipt')==x.get('receipt'))]
+        for name,test in checks:
+            if not any(test(k,x) for k,x in annual): flags.append(name)
+        if matched_count==0 and not any(name in flags for name,_ in checks): flags.append('NO_SINGLE_INPUT_MATCHES_ALL_CONDITIONS')
+    if matched_count>1: flags.append('MULTIPLE_MATCHING_INPUTS')
+    return sorted(set(flags))
+
+
 def evaluate(scope, metrics, link, holds):
     universe=validate_scope(scope); day=scope['market_date']; met=index(metrics,'code'); held=index(holds,'code')
     require(set(met)==set(universe) and all(r['market_date']==day for r in met.values()),'METRICS_SCOPE_MISMATCH')
@@ -107,7 +134,7 @@ def evaluate(scope, metrics, link, holds):
         row={'code':code,'market_date':day,'state':state,'legacy_hold_reason':reason,
              'available_metric_fields':[], 'growth_state':state,'health_state':state,
              'financial_evidence_state':state,'missing_evidence':[], 'risk_flags':[],
-             'annual_receipt':None,'ttm_receipts':[], 'final_grade':None,'buy_signal':False}
+             'annual_link_diagnostics':[], 'annual_receipt':None,'ttm_receipts':[], 'final_grade':None,'buy_signal':False}
         rows.append(row)
         if state!=ELIGIBLE: continue
         require(m.get('investment_authorized')=='NO' and m.get('financial_disclosure_asof_verified')=='NO','UNEXPECTED_METRIC_APPROVAL')
@@ -120,6 +147,7 @@ def evaluate(scope, metrics, link, holds):
             if x.get('receipt')==m.get('annual_receipt') and x.get('period')=='annual' and str(x.get('year'))==m.get('year') and x.get('corp_code')==m.get('corp_code') and x.get('fs_div')==m.get('fs_div')=='CFS' and x.get('amount_basis')=='ANNUAL' and receipt_ok(x.get('receipt'),day) and decisions.get(key,{}).get('receipt')==x.get('receipt'):
                 annual.append(x)
         if len(annual)!=1 or m.get('annual_source')!='RECEIPT_BOUND_ARCHIVE_RESEARCH_ONLY':
+            row['annual_link_diagnostics']=annual_diagnostics(m,by_code.get(code,[]),decisions,day,len(annual))
             row.update(state='HOLD_ANNUAL_RECEIPT_EVIDENCE',growth_state='HOLD_ANNUAL_RECEIPT_EVIDENCE',health_state='HOLD_ANNUAL_RECEIPT_EVIDENCE',financial_evidence_state='HOLD_ANNUAL_RECEIPT_EVIDENCE',missing_evidence=['receipt_bound_annual']);continue
         a=annual[0]; ac=a['accounts']; row['annual_receipt']=a['receipt']; row['financial_evidence_state']='ANNUAL_LINKED_RESEARCH_ONLY'
         st=strict.get(code,{}); rec=st.get('receipts',[]); matched=[]
@@ -170,6 +198,10 @@ def evaluate(scope, metrics, link, holds):
         row.update(state=combined,growth_state=gs,health_state=hs,missing_evidence=sorted(set(miss)),risk_flags=sorted(set(risk+health_risk+conflicts+warnings)))
     report={'market_date':day,'scope_sha256':scope['scope_sha256'],'rows':rows,'financial_api_calls':0,'investment_decisions_authorized':False,'final_buy_signals':0,'financial_disclosure_asof_verified':False,'notes':['Existing receipt-linked research data only; no independent as-of verification.','Legacy metrics are inventoried but not promoted. Prior A/B grade is not an eligibility gate.','All market codes retained; no KIS data or final valuation.']}
     report['counts']=validate_stage(scope,report)
+    blocked=[r for r in rows if r['state']=='HOLD_ANNUAL_RECEIPT_EVIDENCE']
+    report['annual_link_diagnostic_counts']=dict(sorted(Counter(f for r in blocked for f in r['annual_link_diagnostics']).items()))
+    report['annual_link_diagnostic_rows']=len(blocked)
+    require(all(r['annual_link_diagnostics'] for r in blocked),'UNCLASSIFIED_ANNUAL_HOLD')
     return report
 
 
@@ -220,7 +252,11 @@ def self_test():
     except ValueError: pass
     else: raise AssertionError('MISSING_CODE_ACCEPTED')
     assert all(x['final_grade'] is None and not x['buy_signal'] for x in rr.values())
-    print('FULL_FINANCIAL_SELF_TEST_PASS 9')
+    assert rr[codes[1]]['annual_link_diagnostics']==['METRIC_SOURCE_NOT_RECEIPT_BOUND']
+    assert r['annual_link_diagnostic_counts']=={'METRIC_SOURCE_NOT_RECEIPT_BOUND':1}
+    assert 'ANNUAL_INPUT_NOT_IN_LINK' in annual_diagnostics(metrics[0],[],decisions,day,0)
+    assert 'OFS_REVIEW_REQUIRED' in annual_diagnostics({**metrics[0],'fs_div':'OFS'},[],decisions,day,0)
+    print('FULL_FINANCIAL_SELF_TEST_PASS 13')
 
 
 def main():
@@ -231,6 +267,6 @@ def main():
     report=evaluate(scope,metrics,link,holds);report['source_sha256']=hashes
     a.out.mkdir(parents=True,exist_ok=True)
     for name,data in [('scope.json',scope),('financial_report.json',report)]: (a.out/name).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-    print(json.dumps({'market_date':report['market_date'],'scope_counts':scope['counts'],'financial_counts':report['counts'],'financial_api_calls':0},ensure_ascii=False))
+    print(json.dumps({'market_date':report['market_date'],'scope_counts':scope['counts'],'financial_counts':report['counts'],'financial_api_calls':0,'annual_link_diagnostic_counts':report['annual_link_diagnostic_counts'],'annual_link_diagnostic_rows':report['annual_link_diagnostic_rows']},ensure_ascii=False))
 
 if __name__=='__main__':main()
