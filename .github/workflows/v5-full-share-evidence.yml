@@ -8,11 +8,12 @@ name: KRX v5 Full Scope Share Evidence
         options: [plan, collect]
         default: plan
       max_calls:
-        description: 'Maximum API calls for this market date (1-200); not a stock limit'
+        description: 'Maximum calls this run (1-200), subject to daily cumulative cap 200'
         type: number
         default: 200
   schedule:
     - cron: '20 0 * * 1-5' # 09:20 KST fallback
+    - cron: '20 2,4,6 * * 1-5' # 11:20, 13:20, 15:20 KST recovery
   workflow_run:
     workflows: ['KRX v5 R14 OpenDART Auto Continue']
     types: [completed]
@@ -66,7 +67,16 @@ jobs:
           day=expected_day(now.date())
           if day is None: finish('SKIP_BEFORE_CUTOVER_OR_NON_SESSION')
           if not dt.time(8,30)<=now.time()<dt.time(18): finish('SKIP_OUTSIDE_SHARE_WINDOW')
-          if Path('data/v5_share_evidence/attempts',day+'.json').exists(): finish('SKIP_SHARE_ATTEMPT_ALREADY_RESERVED '+day)
+          marker=Path('data/v5_share_evidence/attempts',day+'.json')
+          if marker.exists():
+              m=json.loads(marker.read_text())
+              if m.get('market_date')!=day or m.get('state')!='ATTEMPT_FINISHED': finish('HOLD_SHARE_PREVIOUS_ATTEMPT_UNCERTAIN '+day)
+              used=m.get('cumulative_api_calls',m.get('api_calls'))
+              if type(used) is not int or not 0<=used<=200: finish('HOLD_SHARE_USAGE_UNKNOWN '+day)
+              if used>=200: finish('SKIP_SHARE_DAILY_BUDGET_EXHAUSTED '+day)
+              if m.get('collection_counts',{}).get('PENDING_BUDGET_OR_STOP',0)<=0: finish('SKIP_NO_PENDING_BUDGET_TASKS '+day)
+              if m.get('api_calls',0)==0: finish('SKIP_SHARE_NO_PROGRESS '+day)
+              if any(m.get('collection_counts',{}).get('API_'+c,0) for c in ('010','011','012','020','021','101','800','901')): finish('HOLD_SHARE_API_STOP '+day)
           base=Path('data/v5_financial_m/filing_refresh')
           def read(p): return json.loads(p.read_text(encoding='utf-8-sig'))
           s=read(Path('data/summary.json')); m=read(base/'metrics/latest_status.json'); q=read(base/'candidate_regrade/latest_status.json')
@@ -91,7 +101,7 @@ jobs:
       - name: Plan only (no financial API)
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'plan'
         run: python scripts/v5_full_share_evidence.py --out /tmp/v5-full-shares
-      - name: Reserve one bounded share evidence attempt before API access
+      - name: Reserve remaining daily share budget before API access
         id: reserve
         if: steps.gate.outputs.ready == 'true'
         env:
@@ -106,8 +116,17 @@ jobs:
           if not re.fullmatch(r'20\d{6}',day) or not 1<=budget<=200:raise ValueError('INVALID_SHARE_RESERVATION')
           p=Path('data/v5_share_evidence/attempts')/(day+'.json')
           p.parent.mkdir(parents=True,exist_ok=True)
-          with p.open('x',encoding='utf-8') as f:
-              json.dump({'market_date':day,'state':'ATTEMPT_RESERVED','max_calls':budget,'run_id':os.environ['GITHUB_RUN_ID'],'reserved_kst':dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat()},f,indent=2)
+          used=0; history=[]
+          if p.exists():
+              old=json.loads(p.read_text())
+              if old.get('market_date')!=day or old.get('state')!='ATTEMPT_FINISHED':raise ValueError('PREVIOUS_ATTEMPT_UNCERTAIN')
+              used=old.get('cumulative_api_calls',old.get('api_calls'))
+              if type(used) is not int or not 0<=used<200:raise ValueError('INVALID_PREVIOUS_USAGE')
+              history=old.get('history',[])+[{k:old.get(k) for k in ('run_id','api_calls','cache_updates','collection_counts')}]
+          budget=min(budget,200-used)
+          m={'market_date':day,'state':'ATTEMPT_RESERVED','max_calls':budget,'prior_api_calls':used,'history':history,'run_id':os.environ['GITHUB_RUN_ID'],'reserved_kst':dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat()}
+          p.write_text(json.dumps(m,indent=2)+'\n',encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'budget={budget}\n')
           PYTHON
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -122,7 +141,7 @@ jobs:
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
-          MAX_CALLS: ${{ github.event_name != 'workflow_dispatch' && '200' || inputs.max_calls }}
+          MAX_CALLS: ${{ steps.reserve.outputs.budget }}
         run: python scripts/v5_full_share_evidence.py --collect --max-calls "$MAX_CALLS" --out /tmp/v5-full-shares
       - name: Persist authenticated encrypted cache and aggregate attempt status
         if: ${{ always() && steps.reserve.outputs.reserved == 'true' }}
@@ -143,7 +162,10 @@ jobs:
               s=json.loads(summary.read_text())
               if not (s['market_date']==m['market_date'] and s['investment_decisions_authorized'] is False and s['final_buy_signals']==0 and 0<=s['api_calls']<=m['max_calls']):raise ValueError('SHARE_SUMMARY_INVALID')
               m.update({k:s[k] for k in ('planned_tasks','api_calls','cache_updates','collection_counts')})
-              if os.environ['COLLECT_OUTCOME']=='success':m['state']='ATTEMPT_FINISHED'
+              if os.environ['COLLECT_OUTCOME']=='success':
+                  m['cumulative_api_calls']=m['prior_api_calls']+s['api_calls']
+                  if m['cumulative_api_calls']>200:raise ValueError('DAILY_BUDGET_EXCEEDED')
+                  m['state']='ATTEMPT_FINISHED'
           p.write_text(json.dumps(m,ensure_ascii=False,indent=2)+'\n')
           PYTHON
           if [ -f "$file" ]; then git add -- "$file"; fi
