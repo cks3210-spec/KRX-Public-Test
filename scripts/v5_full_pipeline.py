@@ -124,7 +124,7 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     snapshot['upstream_sha256']['reviewed_screen']=digest(decision)
     snapshot['snapshot_sha256']=digest({k:v for k,v in snapshot.items() if k!='snapshot_sha256'})
     validate_snapshot(snapshot)
-    return snapshot,share,{'financial':financial['counts'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts']}
+    return snapshot,share,{'financial':financial['counts'],'annual_link_diagnostics':financial['annual_link_diagnostic_counts'],'annual_link_diagnostic_rows':financial['annual_link_diagnostic_rows'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts']}
 
 
 def sessions_between(start,end):
@@ -342,6 +342,7 @@ def self_test(root):
     archive={'observation_session':day,'state':'KIS_BROKER_COLLECTION_COMPLETE','observations':{c:q for c in codes}}
     model=reader(root);snap,share,counts=run_stages(scope,metrics,links,[],market,model,archive,[],'MISSING',{})
     assert len(validate_snapshot(snap))==10
+    assert counts['annual_link_diagnostics']=={} and counts['annual_link_diagnostic_rows']==0
     assert share['planned_tasks']==36 and share['pending_tasks']==36
     assert counts['kis']['KIS_PROVISIONAL_LINK_RESEARCH_ONLY']==9
     from copy import deepcopy
