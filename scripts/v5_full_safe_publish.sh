@@ -35,19 +35,36 @@ case "$mode" in
 esac
 # Always protect the exact paths written by this commit, regardless of mode.
 while IFS= read -r -d '' path; do protected+=("$path"); done < <(git diff --name-only -z "$base" "$result")
-for attempt in 1 2 3; do
-  git fetch --no-tags origin main
-  remote=$(git rev-parse FETCH_HEAD)
-  if [[ "$remote" == "$base" ]]; then
-    git reset --hard "$result"
+# Retry transport failures and push races, but never bypass protected changes.
+for attempt in 1 2 3 4 5; do
+  echo "SAFE_PUBLISH_ATTEMPT $attempt/5 mode=$mode day=$day"
+  if ! git fetch --no-tags origin main; then
+    echo 'SAFE_PUBLISH_FETCH_FAILED'
   else
-    if ! git diff --quiet "$base" "$remote" -- "${protected[@]}"; then
-      echo 'HOLD_REMOTE_INPUT_OR_OUTPUT_CHANGED'; git diff --name-only "$base" "$remote" -- "${protected[@]}"; exit 1
+    remote=$(git rev-parse FETCH_HEAD)
+    if git merge-base --is-ancestor "$result" "$remote"; then
+      echo 'SAFE_PUBLISH_ALREADY_COMMITTED'; git reset --hard "$remote"; exit 0
     fi
-    git reset --hard "$remote"
-    git cherry-pick "$result"
+    if ! git merge-base --is-ancestor "$base" "$remote"; then
+      echo 'HOLD_REMOTE_HISTORY_CHANGED'; exit 1
+    fi
+    if [[ "$remote" == "$base" ]]; then
+      git reset --hard "$result"
+    else
+      if ! git diff --quiet "$base" "$remote" -- "${protected[@]}"; then
+        echo 'HOLD_REMOTE_INPUT_OR_OUTPUT_CHANGED'
+        git diff --name-only "$base" "$remote" -- "${protected[@]}"
+        exit 1
+      fi
+      git reset --hard "$remote"
+      if ! git cherry-pick "$result"; then
+        git cherry-pick --abort || true
+        echo 'HOLD_CHERRY_PICK_FAILED'; exit 1
+      fi
+    fi
+    if git push origin HEAD:main; then echo 'SAFE_PUBLISH_SUCCESS'; exit 0; fi
+    echo 'SAFE_PUBLISH_PUSH_FAILED'
   fi
-  if git push origin HEAD:main; then echo 'SAFE_PUBLISH_SUCCESS'; exit 0; fi
-  if [[ "$attempt" != 3 ]]; then sleep "$attempt"; fi
+  if [[ "$attempt" != 5 ]]; then sleep "$((attempt * 2))"; fi
 done
 echo 'SAFE_PUBLISH_RETRY_EXHAUSTED'; exit 1
