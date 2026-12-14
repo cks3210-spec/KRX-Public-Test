@@ -12,7 +12,7 @@ ROOT=Path.cwd().resolve()
 BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
-PARSER_VERSION=2
+PARSER_VERSION=3
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -51,16 +51,34 @@ def weighted_label(value):
 
 
 def strict_xml(raw):
-    # Parse bytes first, then try known encodings without repairing malformed markup.
-    # DefusedXML forbids entities and external references. No network or entity expansion.
+    # Never resolve external resources or expand custom entities.
+    from defusedxml.common import DefusedXmlException
+    from xml.etree.ElementTree import ParseError
+    from html.entities import name2codepoint
     try:return ET.fromstring(raw)
-    except Exception:pass
-    for enc in ('utf-8-sig','cp949','euc-kr','utf-16'):
-        try:
-            txt=raw.decode(enc)
-            return ET.fromstring(re.sub(r'^\s*<\?xml[^?]*\?>','',txt,count=1))
-        except Exception:continue
-    raise ValueError('XML_PARSE_INCOMPLETE')
+    except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
+    except (ParseError, UnicodeError, LookupError, ValueError):pass
+    reasons=set()
+    encodings=('utf-8-sig','cp949','euc-kr','utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else ('utf-8-sig','cp949','euc-kr')
+    for enc in encodings:
+        try:txt=raw.decode(enc)
+        except UnicodeError:continue
+        txt=re.sub(r'^\s*<\?xml[^?]*\?>','',txt,count=1)
+        # Convert only known HTML character references in text/attributes;
+        # never alter comments, CDATA, processing instructions or DTDs.
+        def convert(m):
+            token=m.group(0)
+            if not token.startswith('&'):return token
+            name=token[1:-1]
+            if name in ('amp','lt','gt','quot','apos'):return token
+            cp=name2codepoint.get(name)
+            return f'&#{cp};' if cp is not None else token
+        txt=re.sub(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|&[A-Za-z][A-Za-z0-9]+;',convert,txt,flags=re.S)
+        try:return ET.fromstring(txt)
+        except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
+        except ParseError as exc:reasons.add('XML_PARSE_CODE_'+str(exc.code))
+        except (UnicodeError,LookupError,ValueError):reasons.add('XML_ENCODING_ERROR')
+    raise ValueError(sorted(reasons)[0] if reasons else 'XML_ENCODING_ERROR')
 
 
 def weighted_candidates(blob,rc):
@@ -69,14 +87,17 @@ def weighted_candidates(blob,rc):
             status=ET.fromstring(blob).findtext('status')
             return {'state':'API_'+status if status and re.fullmatch(r'\d{3}',status) else 'DOCUMENT_NOT_ZIP'}
         except Exception:return {'state':'DOCUMENT_NOT_ZIP'}
-    candidates=[]; parse_errors=0
+    candidates=[]; parse_errors=0; error_types=Counter()
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         files=[i for i in z.infolist() if i.filename.lower().endswith('.xml')]
         if not files or len(files)>40 or sum(i.file_size for i in files)>LIMIT:return {'state':'HOLD_DOCUMENT_SIZE'}
         for f in files:
             try:
                 root=strict_xml(z.read(f))
-            except Exception:parse_errors+=1;continue
+            except ValueError as exc:
+                parse_errors+=1;error_types[str(exc)]+=1;continue
+            except Exception:
+                parse_errors+=1;error_types["XML_READ_ERROR"]+=1;continue
             for idx,row in enumerate(e for e in root.iter() if tag(e)=='TR'):
                 cells=[' '.join(''.join(c.itertext()).split()) for c in row if tag(c) in ('TD','TH','TE','TU')]
                 for col,label in enumerate(cells):
@@ -84,7 +105,7 @@ def weighted_candidates(blob,rc):
                         vals=[{'column':i,'value':number(v)} for i,v in enumerate(cells) if i!=col and number(v) is not None]
                         if vals:candidates.append({'file':Path(f.filename).name,'row_index':idx,'label':label[:180],'numeric_cells':vals,'receipt':rc})
                         if len(candidates)>=100:return {'state':'HOLD_TOO_MANY_WEIGHTED_ROWS'}
-    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'xml_parse_errors':parse_errors,'receipt':rc,'parser_version':PARSER_VERSION}
+    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'xml_parse_errors':parse_errors,'xml_error_types':dict(error_types),'receipt':rc,'parser_version':PARSER_VERSION}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -182,6 +203,8 @@ def reusable(entry,task):
 
 def cooldown(entry,task,day):
     if not day or not isinstance(entry,dict) or entry.get('task')!=task:return False
+    result=entry.get('result',{})
+    if result.get('last_failure_state') in ('HOLD_XML_PARSE_INCOMPLETE','HOLD_DOCUMENT_PARSE_ERROR') and result.get('parser_version',2)<PARSER_VERSION:return False
     until=entry.get('retry_after_market_date','')
     return isinstance(until,str) and re.fullmatch(r'20\d{6}',until) is not None and day<until
 
@@ -201,11 +224,12 @@ def collect_task(client,task):
 
 def run_collection(tasks,entries,client,path,key,day=None):
     counts=Counter();changed=metadata=0
-    for tid,task in sorted(tasks.items()):
+    for tid,task in sorted(tasks.items(),key=lambda item:(item[1]['kind']!='ending',item[0])):
         if reusable(entries.get(tid),task):counts['CACHE_REUSED']+=1;continue
         if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
+        # Diagnostics remain encrypted in cache; public counts retain task totals.
         # Only valid immutable results count as evidence cache updates. A failed/ambiguous
         # response stores retry metadata only, never substitutes for evidence.
         entry={'task':task,'result':result}
@@ -213,7 +237,7 @@ def run_collection(tasks,entries,client,path,key,day=None):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
             retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)
-            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state']},'retry_after_market_date':retry.strftime('%Y%m%d')}
+            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{})},'retry_after_market_date':retry.strftime('%Y%m%d')}
             metadata+=1;save_cache(path,entries,key)
     return counts,changed,metadata
 
@@ -270,7 +294,14 @@ def self_test():
         assert counts=={'PENDING_RETRY_COOLDOWN':1} and cl.calls==1
         counts,changed,metadata=run_collection({'x':task},entries,cl,p,key,'20261208')
         assert metadata==1 and cl.calls==2
-    print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 9')
+    assert weighted_candidates(doc(xml.replace('1,000','1,000&nbsp;')),rc)['state']=='WEIGHTED_ROWS_UNREVIEWED'
+    assert weighted_candidates(doc('<DOC>'),rc)['xml_error_types']
+    assert weighted_candidates(doc('<!DOCTYPE DOC [<!ENTITY x "bad">]><DOC>&x;</DOC>'),rc)['state']=='HOLD_XML_PARSE_INCOMPLETE'
+    old_failure={'task':task,'result':{'last_failure_state':'HOLD_XML_PARSE_INCOMPLETE'},'retry_after_market_date':'20261220'}
+    assert not cooldown(old_failure,task,'20261214')
+    old_failure['result']['parser_version']=PARSER_VERSION
+    assert cooldown(old_failure,task,'20261214')
+    print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 14')
 
 
 def main():
