@@ -404,8 +404,28 @@ jobs:
           git add v5_reports/stage27/
           if ! git diff --cached --quiet; then
             git commit -m 'Stage27: correct forward returns and join frozen R14 research cohorts'
-            git pull --rebase origin main
-            git push origin HEAD:main
+            for attempt in 1 2 3 4 5; do
+              echo "STAGE27_PUBLISH_ATTEMPT $attempt/5"
+              if git fetch --no-tags origin main; then
+                # Never replay stale output over changed inputs or another ledger writer.
+                if ! git diff --quiet HEAD^ FETCH_HEAD -- data/latest.csv data/summary.json data/daily_70d.csv.gz data/v5_financial_m/status.json data/v5_financial_m/annual_financial_index_m.csv data/v5_financial_m/dart_financial_cache.json scripts/krx_v5_r14_grade_engine.py .github/workflows/v5-stage27-performance.yml v5_reports/stage26/decision_research.csv v5_reports/stage27/; then
+                  echo 'STAGE27_INPUT_OR_LEDGER_CHANGED_RECOMPUTE_REQUIRED'
+                  exit 1
+                fi
+                if ! git rebase FETCH_HEAD; then
+                  git rebase --abort
+                  echo 'STAGE27_REBASE_CONFLICT'
+                  exit 1
+                fi
+                if git push origin HEAD:main; then
+                  echo 'STAGE27_PUBLISH_COMPLETE'
+                  exit 0
+                fi
+              fi
+              if [ "$attempt" -lt 5 ]; then sleep "$((attempt * 5))"; fi
+            done
+            echo 'STAGE27_PUBLISH_RETRIES_EXHAUSTED'
+            exit 1
           fi
       - name: Preserve Stage27 tracking evidence
         if: always()
