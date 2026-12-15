@@ -4,9 +4,9 @@
   "market_date": "20261214",
   "expected_market_date": "20261214",
   "evaluation_date_kst": "20261215",
-  "generated_kst": "2026-12-15T13:07:52.599288+09:00",
-  "source_commit": "88cd9952fe0ae6df126f7b44e0e0a1e32b691523",
-  "run_id": "49460512318",
+  "generated_kst": "2026-12-15T21:16:04.035655+09:00",
+  "source_commit": "c2886b9ea241eeb266afd6f071042195412147c3",
+  "run_id": "49537720261",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -21,8 +21,8 @@
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
   ],
-  "full_research_run_id": "49420984258",
-  "full_research_status_sha256": "cc11cfe73cb01279de42d83c95e7a159a2aa834b7f1e2fd312f2b848f102b2de",
+  "full_research_run_id": "49537601478",
+  "full_research_status_sha256": "1730bb920c54843e5eabb1a5b984b68403d2d6fbd87032f3387bc4fc5a2430b9",
   "market_rows": 2771,
   "research_grade_counts": {
     "B": 12,
@@ -31,11 +31,11 @@
   "same_date_complete_kis": true,
   "share_evidence": {
     "planned_tasks": 188,
-    "cached_tasks": 16,
-    "pending_tasks": 172,
+    "cached_tasks": 15,
+    "pending_tasks": 173,
     "cached_positive_evidence_tasks": 15,
-    "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 71,
+    "cached_no_weighted_rows_tasks": 0,
+    "retry_cooldown_tasks": 35,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
       "SHARE_EVIDENCE_PLANNED": 44,
