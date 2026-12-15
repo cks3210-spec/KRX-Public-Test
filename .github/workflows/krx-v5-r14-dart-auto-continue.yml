@@ -642,6 +642,28 @@ jobs:
                   if state.get('schema')!=1 or not isinstance(state.get('receipts'),dict): raise ValueError('INVALID_REFRESH_STATE')
                   protected={str(p):digest(p) for p in (MAP,EVIDENCE,STORE/'state.json')}
                   proposed,decisions,inputs,revisions=plan(cache,state,mapping,codes,day,m,r)
+                  # Full-market annual receipt gap inventory; no API and no inferred receipts.
+                  audit=[]
+                  year=int(day[:4])-1
+                  for code in sorted(codes):
+                      key=f'{code}:{year}:annual'
+                      old=cache.get(key,{})
+                      entry=inputs.get(key,{})
+                      decision=decisions.get(key,{})
+                      result=decision.get('result','')
+                      if not re.fullmatch(r'\d{6}',code) or not re.fullmatch(r'\d{8}',str(mapping.get(code,''))): reason='IDENTITY_REVIEW'
+                      elif not decision: reason='MISSING_RECEIPT_METADATA'
+                      elif not entry: reason=result or 'MISSING_VERIFIED_ARCHIVE'
+                      elif entry.get('fs_div')!='CFS': reason='OFS_REVIEW'
+                      elif not owner_pair(entry.get('accounts',{})): reason='MISSING_OWNER_PAIR'
+                      elif result=='ALREADY_LINKED': reason='ALREADY_LINKED'
+                      elif result.startswith('APPLY_'): reason='RECOVERABLE_FROM_SAVED_ARCHIVE'
+                      else: reason=result or 'REVIEW_REQUIRED'
+                      audit.append({'code':code,'key':key,'reason':reason,'decision':result,'cache_accounts_present':bool(accounts(old)),'receipt':decision.get('receipt',''),'archive_verified':bool(entry)})
+                  assert len(audit)==len(codes)
+                  audit_report={'market_date':day,'market_rows':len(codes),'cache_records':len(cache),'counts':dict(Counter(x['reason'] for x in audit)),'rows':audit,'api_calls':0,'investment_decisions_authorized':False,'final_buy_signals':0,'canonical_update_requires_complete_inventory':True}
+                  atomic(OUT/'annual_receipt_gap_inventory.json',jsonbytes(audit_report))
+                  print('R14_ANNUAL_RECEIPT_GAPS',json.dumps(audit_report['counts'],sort_keys=True))
                   inventory_complete=state.get('scanned_through')==day and not state.get('last_error')
                   if not inventory_complete:
                       # Incomplete inventory: use saved inputs for research but do not update canonical cache.
