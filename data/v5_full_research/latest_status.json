@@ -123,7 +123,7 @@
       "REVIEW_REVENUE_OR_OPERATING_DECLINE": 12
     }
   },
-  "snapshot_state": "NEW_SNAPSHOT_ENCRYPTED",
+  "snapshot_state": "EXISTING_SNAPSHOT_REUSED",
   "financial_api_calls": 0,
   "blockers": [
     "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
@@ -134,11 +134,11 @@
   "reviewed_screen_grade_counts": {},
   "share_evidence": {
     "planned_tasks": 188,
-    "cached_tasks": 16,
-    "pending_tasks": 172,
+    "cached_tasks": 15,
+    "pending_tasks": 173,
     "cached_positive_evidence_tasks": 15,
-    "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 71,
+    "cached_no_weighted_rows_tasks": 0,
+    "retry_cooldown_tasks": 35,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
       "SHARE_EVIDENCE_PLANNED": 44,
@@ -163,8 +163,8 @@
     "official_ratios_verified": false
   },
   "schema_version": 1,
-  "input_fingerprint": "e4d4e8af3e6175d573b5a77d0ed94bce9df5fc4fb6a365bb6a5bdddfded2fc2b",
-  "run_id": "49420984258",
-  "source_commit": "4642aa262be453bf7e1fa5ffe451c9ead3bf7be6",
-  "generated_kst": "2026-12-15T08:57:36.487170+09:00"
+  "input_fingerprint": "06ec3b0f763a6f51a59cc9746477774a463e2abe60a8fe108ca1aedea792d61c",
+  "run_id": "49537601478",
+  "source_commit": "7a59cc43ddf68c33ed2f6cb6479a61c3327bdca6",
+  "generated_kst": "2026-12-15T21:15:28.557695+09:00"
 }
