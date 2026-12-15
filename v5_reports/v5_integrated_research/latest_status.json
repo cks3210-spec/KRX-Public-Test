@@ -1,15 +1,15 @@
 {
   "candidate_market_source": "data/latest.csv",
-  "candidate_rows": 19,
+  "candidate_rows": 22,
   "candidate_states": {
-    "HOLD_NO_KIS_SNAPSHOT": 19
+    "HOLD_NO_KIS_SNAPSHOT": 22
   },
   "cohort_exists": false,
   "external_financial_api_calls": 0,
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
   "investment_decisions_authorized": false,
-  "market_date": "20261214",
+  "market_date": "20261215",
   "market_provenance": "EXACT_LATEST_HASH",
   "market_rows": 2771,
   "notes": [
@@ -20,13 +20,13 @@
   "official_krx_per_pbr_verified": false,
   "research_reference_rows": 0,
   "share_class_verified": false,
-  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261214/27f11738406ad0b31bc999ea8e49e2b67a9197f009c501b6d38f75132dd3a8a8/research.json",
-  "snapshot_sha256": "27f11738406ad0b31bc999ea8e49e2b67a9197f009c501b6d38f75132dd3a8a8",
+  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261215/e66f9d4c17df9864bb6fc632e1c80ee41a9a7882e865da5e04950c0916360d50/research.json",
+  "snapshot_sha256": "e66f9d4c17df9864bb6fc632e1c80ee41a9a7882e865da5e04950c0916360d50",
   "source_sha256": {
-    "data/latest.csv": "dbe118cf16a7fcc5d16b668bc69276352894e7fde459999598467ee8713d567f",
-    "data/summary.json": "4c6d6829fdcebcec69d6dfeb5d87f35edabb5dbc5c6171ec944b54ccaf15b174",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/20261214/9ecdc79e2abd6d2b726d60b7ac7bbbc7468e7c57ef4c23c364b79145f8edfdce/official_ratio_review_queue.csv": "f5535850db5507fbd3d589f526fe5c7e3abb43d38ae4942df1e99637833ada79",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "366f72eef1d3eaab38587106bf3aa25aaa096322174c5df591b6514d8c09033f",
+    "data/latest.csv": "69431b1955d9f4aacdddce8313f25e55fabdb41a39a6f135a11d795fc3619c4a",
+    "data/summary.json": "b8d2b7e35aaecd8cae7c889b0ebcfcbb2eb4b6c66e99070745a4dc22ae653ca0",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/20261215/a1e3c48f399d83100d39b53a3d134c21ffc7f904a7313faff8dba12ae6b57ffe/official_ratio_review_queue.csv": "70459bba3a2c0d18212a3b04112464a7eb8adbe50c4839ff42edfcb8eb512652",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "d72fa879bb5f202a14b97c6a2d2a9142a4a76df02909176f037f9ec7cbd7af09",
     "scripts/krx_v5_r14_grade_engine.py": "d56d5c6ae152d085b34e51d1d417a59adce322f548cb75a8e8144aaf14bd3afa"
   },
   "state": "STAGE5_RESEARCH_INTEGRATED",
