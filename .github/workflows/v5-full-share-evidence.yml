@@ -30,7 +30,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,12 +49,11 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import datetime as dt, json, os, subprocess
+          import datetime as dt, json, os, subprocess, time
           from pathlib import Path
           import exchange_calendars as xc
           from sys import path
           path.insert(0, 'scripts')
-          from v5_full_financial_evaluation import load_sources
           def expected_day(today):
               if today < dt.date(2026,11,30): return None
               cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
@@ -67,6 +66,27 @@ jobs:
           day=expected_day(now.date())
           if day is None: finish('SKIP_BEFORE_CUTOVER_OR_NON_SESSION')
           if not dt.time(8,30)<=now.time()<dt.time(18): finish('SKIP_OUTSIDE_SHARE_WINDOW')
+          deadline=time.monotonic()+600
+          errors=0
+          while True:
+              if dt.datetime.now(now.tzinfo).time()>=dt.time(17,30): finish('HOLD_SHARE_INSUFFICIENT_WINDOW '+day)
+              try:
+                  raw=subprocess.check_output(['gh','api','repos/cks3210-spec/KRX-Public-Test/actions/workflows/krx-v5-r14-dart-auto-continue.yml/runs?branch=main&per_page=20'],text=True,stderr=subprocess.DEVNULL,timeout=30)
+                  runs=json.loads(raw)['workflow_runs']
+                  errors=0
+                  if not any(r['status']!='completed' for r in runs): break
+                  print('WAIT_R14_RUNNING',flush=True)
+              except Exception:
+                  errors+=1
+                  print('WAIT_R14_STATE_QUERY_ERROR '+str(errors),flush=True)
+                  if errors>=3: finish('HOLD_R14_RUN_STATE_UNAVAILABLE')
+              if time.monotonic()>=deadline: finish('HOLD_R14_WAIT_TIMEOUT')
+              time.sleep(min(30,max(0,deadline-time.monotonic())))
+          try:
+              subprocess.check_call(['git','fetch','origin','main'],timeout=60)
+              subprocess.check_call(['git','merge','--ff-only','origin/main'],timeout=60)
+          except Exception: finish('HOLD_SHARE_REFRESH_FAILED')
+          if dt.datetime.now(now.tzinfo).time()>=dt.time(17,30): finish('HOLD_SHARE_INSUFFICIENT_WINDOW '+day)
           marker=Path('data/v5_share_evidence/attempts',day+'.json')
           if marker.exists():
               m=json.loads(marker.read_text())
@@ -81,11 +101,7 @@ jobs:
           def read(p): return json.loads(p.read_text(encoding='utf-8-sig'))
           s=read(Path('data/summary.json')); m=read(base/'metrics/latest_status.json'); q=read(base/'candidate_regrade/latest_status.json')
           if not (s['latest_trading_date']==m['market_date']==q['market_date']==day): finish('HOLD_EXPECTED_PREVIOUS_SESSION_NOT_READY '+day)
-          try:
-              raw=subprocess.check_output(['gh','api','repos/cks3210-spec/KRX-Public-Test/actions/workflows/krx-v5-r14-dart-auto-continue.yml/runs?branch=main&per_page=20'],text=True,stderr=subprocess.DEVNULL,timeout=30)
-              runs=json.loads(raw)['workflow_runs']
-          except Exception: finish('HOLD_R14_RUN_STATE_UNAVAILABLE')
-          if any(r['status']!='completed' for r in runs): finish('HOLD_R14_RUNNING')
+          from v5_full_financial_evaluation import load_sources
           scope,metrics,link,holds,hashes=load_sources(Path.cwd())
           if scope['market_date']!=day: finish('HOLD_SCOPE_DATE_MISMATCH')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'ready=true\nday={day}\n')
