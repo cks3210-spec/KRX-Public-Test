@@ -12,7 +12,7 @@ ROOT=Path.cwd().resolve()
 BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
-PARSER_VERSION=3
+PARSER_VERSION=4
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -59,7 +59,9 @@ def strict_xml(raw):
     except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
     except (ParseError, UnicodeError, LookupError, ValueError):pass
     reasons=set()
-    encodings=('utf-8-sig','cp949','euc-kr','utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else ('utf-8-sig','cp949','euc-kr')
+    encodings=('utf-16',) if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else ('utf-8-sig','cp949','euc-kr')
+    if raw.startswith(b'<\x00'): encodings=('utf-16-le',)
+    elif raw.startswith(b'\x00<'): encodings=('utf-16-be',)
     for enc in encodings:
         try:txt=raw.decode(enc)
         except UnicodeError:continue
@@ -222,14 +224,16 @@ def collect_task(client,task):
     r['document_sha256']=hashlib.sha256(raw).hexdigest();return r
 
 
-def run_collection(tasks,entries,client,path,key,day=None):
+def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
     counts=Counter();changed=metadata=0
     for tid,task in sorted(tasks.items(),key=lambda item:(item[1]['kind']!='ending',item[0])):
         if reusable(entries.get(tid),task):counts['CACHE_REUSED']+=1;continue
         if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
-        # Diagnostics remain encrypted in cache; public counts retain task totals.
+        if xml_diagnostics is not None:
+            xml_diagnostics.update(result.get('xml_error_types',{}))
+        # Only aggregate error codes are public; partial rows stay encrypted.
         # Only valid immutable results count as evidence cache updates. A failed/ambiguous
         # response stores retry metadata only, never substitutes for evidence.
         entry={'task':task,'result':result}
@@ -237,7 +241,7 @@ def run_collection(tasks,entries,client,path,key,day=None):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
             retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)
-            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{})},'retry_after_market_date':retry.strftime('%Y%m%d')}
+            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),'partial_review_rows':result.get('rows',[]) if result['state']=='HOLD_XML_PARSE_INCOMPLETE' else [],'document_sha256':result.get('document_sha256','')},'retry_after_market_date':retry.strftime('%Y%m%d')}
             metadata+=1;save_cache(path,entries,key)
     return counts,changed,metadata
 
@@ -301,7 +305,14 @@ def self_test():
     assert not cooldown(old_failure,task,'20261214')
     old_failure['result']['parser_version']=PARSER_VERSION
     assert cooldown(old_failure,task,'20261214')
-    print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 14')
+    assert weighted_candidates(doc(xml,'utf-16-le'),rc)['state']=='WEIGHTED_ROWS_UNREVIEWED'
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w') as z:
+        z.writestr('good.xml',xml);z.writestr('bad.xml','<DOC>')
+    partial=weighted_candidates(buf.getvalue(),rc)
+    assert partial['state']=='HOLD_XML_PARSE_INCOMPLETE' and partial['rows'] and partial['xml_error_types']
+    assert not reusable({'task':old['task'],'result':partial},old['task'])
+    print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 17')
 
 
 def main():
@@ -309,11 +320,11 @@ def main():
     if a.self_test:self_test();return
     require(1<=a.max_calls<=MAX_CALLS,'INVALID_API_BUDGET')
     scope,metrics,link,holds,hashes=load_sources(a.root);report,tasks=plan_scope(scope,metrics,link,holds)
-    path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={}
+    path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={};xml_diagnostics=Counter()
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date']);calls=client.calls
-    report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect
+        entries=load_cache(path,key);client=Client(dart,a.max_calls);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics);calls=client.calls
+    report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect;report['xml_error_types']=dict(xml_diagnostics);report['parser_version']=PARSER_VERSION
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
     # Publish aggregate counts only; detailed receipt task IDs and evidence are not emitted.
     summary={k:v for k,v in report.items() if k!='rows'};a.out.mkdir(parents=True,exist_ok=True);(a.out/'share_summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
