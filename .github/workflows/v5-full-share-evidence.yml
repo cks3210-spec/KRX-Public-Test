@@ -30,7 +30,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,11 +59,15 @@ jobs:
               cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
               if not cal.is_session(str(today)): return None
               return cal.previous_session(str(today)).strftime('%Y%m%d')
-          def finish(state):
-              print(state)
-              raise SystemExit(0)
           now=dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
           day=expected_day(now.date())
+          def record_gate(state):
+              p=Path('/tmp/v5-share-gate.json')
+              p.write_text(json.dumps({'state':state,'market_date':day,'run_id':os.environ.get('GITHUB_RUN_ID'),'event':os.environ.get('GITHUB_EVENT_NAME'),'checked_kst':dt.datetime.now(now.tzinfo).isoformat()},ensure_ascii=False,indent=2)+'\n')
+              print(state,flush=True)
+          def finish(state):
+              record_gate(state)
+              raise SystemExit(0)
           if day is None: finish('SKIP_BEFORE_CUTOVER_OR_NON_SESSION')
           if not dt.time(8,30)<=now.time()<dt.time(18): finish('SKIP_OUTSIDE_SHARE_WINDOW')
           deadline=time.monotonic()+600
@@ -105,7 +109,7 @@ jobs:
           scope,metrics,link,holds,hashes=load_sources(Path.cwd())
           if scope['market_date']!=day: finish('HOLD_SCOPE_DATE_MISMATCH')
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'ready=true\nday={day}\n')
-          print('SHARE_COLLECTION_GATE_READY '+day)
+          record_gate('SHARE_COLLECTION_GATE_READY '+day)
           PY
       - name: Offline self-tests
         if: steps.gate.outputs.ready == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'plan')
@@ -138,7 +142,7 @@ jobs:
               if old.get('market_date')!=day or old.get('state')!='ATTEMPT_FINISHED':raise ValueError('PREVIOUS_ATTEMPT_UNCERTAIN')
               used=old.get('cumulative_api_calls',old.get('api_calls'))
               if type(used) is not int or not 0<=used<200:raise ValueError('INVALID_PREVIOUS_USAGE')
-              history=old.get('history',[])+[{k:old.get(k) for k in ('run_id','api_calls','cache_updates','collection_counts')}]
+              history=old.get('history',[])+[{k:old.get(k) for k in ('run_id','api_calls','cache_updates','collection_counts','collection_stop_reason','collection_elapsed_seconds')}]
           budget=min(budget,200-used)
           m={'market_date':day,'state':'ATTEMPT_RESERVED','max_calls':budget,'prior_api_calls':used,'history':history,'run_id':os.environ['GITHUB_RUN_ID'],'reserved_kst':dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat()}
           p.write_text(json.dumps(m,indent=2)+'\n',encoding='utf-8')
@@ -158,7 +162,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
           MAX_CALLS: ${{ steps.reserve.outputs.budget }}
-        run: python scripts/v5_full_share_evidence.py --collect --max-calls "$MAX_CALLS" --out /tmp/v5-full-shares
+        run: python scripts/v5_full_share_evidence.py --collect --max-calls "$MAX_CALLS" --max-seconds 4500 --stop-before-kst --out /tmp/v5-full-shares
       - name: Persist authenticated encrypted cache and aggregate attempt status
         if: ${{ always() && steps.reserve.outputs.reserved == 'true' }}
         env:
@@ -178,6 +182,7 @@ jobs:
               s=json.loads(summary.read_text())
               if not (s['market_date']==m['market_date'] and s['investment_decisions_authorized'] is False and s['final_buy_signals']==0 and 0<=s['api_calls']<=m['max_calls']):raise ValueError('SHARE_SUMMARY_INVALID')
               m.update({k:s[k] for k in ('planned_tasks','api_calls','cache_updates','collection_counts')})
+              m.update({k:s.get(k) for k in ('collection_stop_reason','collection_time_budget_seconds','collection_elapsed_seconds','xml_error_types','parser_version')})
               if os.environ['COLLECT_OUTCOME']=='success':
                   m['cumulative_api_calls']=m['prior_api_calls']+s['api_calls']
                   if m['cumulative_api_calls']>200:raise ValueError('DAILY_BUDGET_EXCEEDED')
@@ -207,3 +212,11 @@ jobs:
           name: krx-v5-full-share-encrypted-recovery
           path: /tmp/v5-share-recovery/
           if-no-files-found: warn
+      - name: Preserve gate decision even when collection is skipped
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.mode == 'collect') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: krx-v5-share-gate-decision
+          path: /tmp/v5-share-gate.json
+          if-no-files-found: warn
+          retention-days: 30
