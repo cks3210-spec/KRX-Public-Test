@@ -3,7 +3,7 @@ name: KRX v5 R14 Bulk Financial Recovery
   workflow_dispatch:
     inputs:
       mode:
-        description: 'plan = zero API; bulk_annual = new collection; resume_annual = reuse prior artifact'
+        description: 'plan = zero API; bulk_annual = new collection; resume_annual = reuse prior artifact; audit_annual = compare saved evidence, zero API'
         type: choice
         required: true
         default: plan
@@ -11,8 +11,9 @@ name: KRX v5 R14 Bulk Financial Recovery
           - plan
           - bulk_annual
           - resume_annual
+          - audit_annual
       resume_run_id:
-        description: 'Prior bulk recovery run ID (required for resume_annual)'
+        description: 'Prior bulk recovery run ID (required for resume_annual or audit_annual)'
         type: string
         required: false
         default: ''
@@ -36,7 +37,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Validate prior recovery run
-        if: ${{ inputs.mode == 'resume_annual' }}
+        if: ${{ inputs.mode == 'resume_annual' || inputs.mode == 'audit_annual' }}
         id: prior
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,20 +59,28 @@ jobs:
           matches=[a for a in artifacts if a['name'] in allowed and not a['expired']]
           assert len(matches)==1,'PRIOR_ARTIFACT_MISSING_OR_AMBIGUOUS'
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('name='+matches[0]['name']+'\n')
+          assert re.fullmatch(r'[0-9a-f]{40}',run['head_sha']), 'INVALID_PRIOR_SHA'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('sha='+run['head_sha']+'\n')
           print('R14_PRIOR_ARTIFACT',matches[0]['id'])
           PYTHON
       - name: Download previous validated recovery artifact
-        if: ${{ inputs.mode == 'resume_annual' }}
+        if: ${{ inputs.mode == 'resume_annual' || inputs.mode == 'audit_annual' }}
         uses: actions/download-artifact@v4
         with:
           name: ${{ steps.prior.outputs.name }}
           path: /tmp/r14-bulk-prior
           github-token: ${{ github.token }}
           run-id: ${{ inputs.resume_run_id }}
+      - name: Check out the original market and financial snapshot for audit
+        if: ${{ inputs.mode == 'audit_annual' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.prior.outputs.sha }}
+          persist-credentials: false
       - name: Plan or collect isolated annual bulk receipt candidates
         env:
           RECOVERY_MODE: ${{ inputs.mode }}
-          DART_API_KEY: ${{ inputs.mode != 'plan' && secrets.DART_API_KEY || '' }}
+          DART_API_KEY: ${{ (inputs.mode == 'bulk_annual' || inputs.mode == 'resume_annual') && secrets.DART_API_KEY || '' }}
           PRIOR_RUN: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
@@ -429,14 +438,92 @@ jobs:
                   else: os.environ['DART_API_KEY']=old_key
               print('R14_BULK_SPLIT_SELF_TEST_PASS 6')
           
+          # Major-account labels can corroborate total assets/liabilities and revenue only.
+          # Never substitute total net income/equity for parent-owner profit/equity.
+          AUDIT_LABELS={'assets':('자산총계',('BS',)), 'liabilities':('부채총계',('BS',)), 'revenue':('매출액',('IS','CIS'))}
+
+          def exact_amount(v):
+              if type(v) is int:return v
+              if not isinstance(v,str):return None
+              v=v.strip()
+              if not re.fullmatch(r'[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)',v):return None
+              return int(v.replace(',',''))
+
+          def compare_accounts(raw, legacy, corp, year, receipt):
+              if not isinstance(legacy,dict) or legacy.get('status')!='000' or legacy.get('corp_code')!=corp or str(legacy.get('year'))!=str(year) or legacy.get('report')!='annual' or legacy.get('fs_div')!='CFS':
+                  return {'state':'HOLD_LEGACY_IDENTITY_OR_BASIS','match_fields':[],'mismatch_fields':[],'unavailable_fields':[]}
+              accounts=legacy.get('accounts',{})
+              if not isinstance(accounts,dict):accounts={}
+              matches=[]; mismatches=[]; unavailable=[]
+              for field,(label,statements) in AUDIT_LABELS.items():
+                  rr=[r for r in raw if r.get('fs_div')=='CFS' and r.get('rcept_no')==receipt and r.get('currency')=='KRW' and r.get('sj_div') in statements and str(r.get('account_nm','')).strip()==label]
+                  for prefix,col in (('','thstrm_amount'),('previous_','frmtrm_amount')):
+                      k=prefix+field
+                      values={exact_amount(r.get(col)) for r in rr}
+                      if len(values)!=1 or None in values or type(accounts.get(k)) is not int:unavailable.append(k);continue
+                      (matches if next(iter(values))==accounts[k] else mismatches).append(k)
+              state='HOLD_MAJOR_ACCOUNT_MISMATCH' if mismatches else 'MAJOR_ACCOUNTS_CORROBORATED_REVIEW_ONLY' if {'assets','liabilities','revenue'}<=set(matches) else 'HOLD_MAJOR_ACCOUNT_COMPARISON_INCOMPLETE'
+              return {'state':state,'match_fields':matches,'mismatch_fields':mismatches,'unavailable_fields':unavailable}
+
+          def audit_annual(plan):
+              require(not os.getenv('DART_API_KEY'),'AUDIT_API_KEY_MUST_BE_ABSENT')
+              prior=Path('/tmp/r14-bulk-prior'); result=read(prior/'bulk_result.json')
+              require(result.get('state')=='BULK_CANDIDATE_COLLECTION_COMPLETE','AUDIT_REQUIRES_COMPLETE_BULK_RESULT')
+              restored,calls,batches=restore_prior(plan,prior)
+              require(len(restored)==len(plan['queue']),'AUDIT_BULK_COVERAGE_MISMATCH')
+              raw_by_code=defaultdict(list)
+              for item in batches:
+                  data=read(prior/item['file'])
+                  for r in data['response'].get('list',[]):raw_by_code[r['stock_code']].append(r)
+              f=ROOT/'data/v5_financial_m'; cache=read(f/'dart_financial_cache.json')
+              rows=[]; queue=[]; year=plan['annual_year']
+              for r in plan['rows']:
+                  code=r['code']; corp=r['corp_code']; k=f'{code}:{year}:annual'; b=restored.get(code,{})
+                  row={'code':code,'corp_code':corp,'scope_state':r['state'],'bulk_state':b.get('state','NOT_REQUESTED'),'receipt':b.get('receipt',''),'latest_filing_verified':False,'exact_owner_accounts_verified':False,'canonical_update_authorized':False}
+                  if b.get('state')=='BULK_CFS_RECEIPT_CANDIDATE_REVIEW_ONLY':
+                      rec=b['receipt']; row.update(compare_accounts(raw_by_code[code],cache.get(k),corp,year,rec))
+                      row['receipt_lead_match']=bool(b.get('legacy_receipt_match') or b.get('current_receipt_match'))
+                      # Existing matching lead is useful for retrieval, not proof of latest filing.
+                      row['current_receipt_conflict']=bool(r['current_receipt'] and r['current_receipt']!=rec)
+                      row['legacy_receipt_conflict']=bool(r['legacy_receipt_leads'] and rec not in r['legacy_receipt_leads'])
+                      row['next_action']='VERIFY_LATEST_FILING_AND_EXACT_CFS_OWNER_ACCOUNTS'
+                      queue.append(row.copy())
+                  else:
+                      row['state']=b.get('state',r['state'])
+                      row['next_action']='KEEP_EXISTING_VERIFIED_INPUT' if r['state']=='SAVED_ARCHIVE_ALREADY_LINKED' else 'HOLD_OR_SEPARATE_REVIEW'
+                  rows.append(row)
+              require(len(rows)==plan['eligible_rows'] and len({r['code'] for r in rows})==len(rows),'AUDIT_SCOPE_COVERAGE_MISMATCH')
+              queue.sort(key=lambda r:(r['current_receipt_conflict'] or r['legacy_receipt_conflict'],not r['receipt_lead_match'],r['state']!='MAJOR_ACCOUNTS_CORROBORATED_REVIEW_ONLY',r['code']))
+              output={'market_date':plan['market_date'],'annual_year':year,'source_run_id':os.environ['PRIOR_RUN'],'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'eligible_rows':len(rows),'bulk_rows':len(restored),'prior_api_calls':calls,'api_calls':0,'cache_records':len(cache),'counts':dict(Counter(r['state'] for r in rows)),'receipt_lead_matches':sum(r['receipt_lead_match'] for r in queue),'current_receipt_conflicts':sum(r['current_receipt_conflict'] for r in queue),'legacy_receipt_conflicts':sum(r['legacy_receipt_conflict'] for r in queue),'exact_cfs_review_queue_rows':len(queue),'rows':rows,'exact_cfs_review_queue':queue,'source_sha256':plan['source_sha256'],'canonical_cache_modified':False,'financial_disclosure_asof_verified':False,'official_per_pbr_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
+              save('annual_reconciliation.json',output)
+              print('R14_BULK_ANNUAL_AUDIT',json.dumps({k:v for k,v in output.items() if k not in ('rows','exact_cfs_review_queue','source_sha256')},ensure_ascii=False))
+
+          def audit_self_test():
+              c='00119195'; y=2025; rec='20260318001027'
+              old={'status':'000','corp_code':c,'year':y,'report':'annual','fs_div':'CFS','accounts':{'assets':100,'liabilities':40,'revenue':50,'profit':10,'equity':60,'previous_assets':90}}
+              def r(label,sj,n,prior=''):
+                  return {'account_nm':label,'sj_div':sj,'fs_div':'CFS','rcept_no':rec,'currency':'KRW','thstrm_amount':str(n),'frmtrm_amount':prior}
+              rows=[r('자산총계','BS',100,'90'),r('부채총계','BS',40),r('매출액','IS',50),r('당기순이익','IS',10),r('자본총계','BS',60)]
+              v=compare_accounts(rows,old,c,y,rec)
+              assert v['state']=='MAJOR_ACCOUNTS_CORROBORATED_REVIEW_ONLY' and set(v['match_fields'])=={'assets','liabilities','revenue','previous_assets'}
+              assert 'profit' not in v['match_fields'] and 'equity' not in v['match_fields']
+              assert compare_accounts(rows+[r('매출액','IS',51)],old,c,y,rec)['state']=='HOLD_MAJOR_ACCOUNT_COMPARISON_INCOMPLETE'
+              assert compare_accounts(rows[:2]+[r('매출액','IS',51)],old,c,y,rec)['state']=='HOLD_MAJOR_ACCOUNT_MISMATCH'
+              assert compare_accounts(rows,{**old,'fs_div':'OFS'},c,y,rec)['state']=='HOLD_LEGACY_IDENTITY_OR_BASIS'
+              assert compare_accounts(rows,{**old,'corp_code':'99999999'},c,y,rec)['state']=='HOLD_LEGACY_IDENTITY_OR_BASIS'
+              assert compare_accounts(rows,old,c,y,'20260318001028')['state']=='HOLD_MAJOR_ACCOUNT_COMPARISON_INCOMPLETE'
+              assert exact_amount('1,234')==1234 and exact_amount('-1,234')==-1234 and exact_amount('1,23') is None and exact_amount('1.5') is None and exact_amount(True) is None
+              print('R14_BULK_AUDIT_SELF_TEST_PASS 8')
+
           if __name__=='__main__':
-              self_test(); resume_self_test(); split_self_test()
+              self_test(); resume_self_test(); split_self_test(); audit_self_test()
               if '--self-test' not in sys.argv:
-                  mode=os.environ.get('RECOVERY_MODE','plan');require(mode in ('plan','bulk_annual','resume_annual'),'BAD_MODE')
+                  mode=os.environ.get('RECOVERY_MODE','plan');require(mode in ('plan','bulk_annual','resume_annual','audit_annual'),'BAD_MODE')
                   plan=build_plan(ROOT);save('recovery_plan.json',plan)
                   print('R14_BULK_PLAN',json.dumps({k:v for k,v in plan.items() if k not in ('rows','queue','source_sha256')},ensure_ascii=False))
                   try:
                       if mode in ('bulk_annual','resume_annual'): run_bulk(plan,resume=mode=='resume_annual')
+                      elif mode=='audit_annual': audit_annual(plan)
                   finally:
                       require(all(digest(ROOT/p)==h for p,h in plan['source_sha256'].items()),'PROTECTED_INPUT_CHANGED')
                       subprocess.run(['git','diff','--exit-code'],check=True)
