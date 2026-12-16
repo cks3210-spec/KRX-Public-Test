@@ -12,7 +12,7 @@ ROOT=Path.cwd().resolve()
 BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
-PARSER_VERSION=4
+PARSER_VERSION=5
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -83,31 +83,96 @@ def strict_xml(raw):
     raise ValueError(sorted(reasons)[0] if reasons else 'XML_ENCODING_ERROR')
 
 
+def row_candidates(root, filename, idx, rc, review_only=False):
+    cells=[' '.join(''.join(c.itertext()).split()) for c in root if tag(c) in ('TD','TH','TE','TU')]
+    out=[]
+    for col,label in enumerate(cells):
+        if weighted_label(label):
+            vals=[{'column':i,'value':number(v)} for i,v in enumerate(cells) if i!=col and number(v) is not None]
+            if vals:
+                item={'file':Path(filename).name,'row_index':idx,'label':label[:180],'numeric_cells':vals,'receipt':rc}
+                if review_only:item['source']='STRICT_ROW_FRAGMENT_IN_INVALID_XML_REVIEW_ONLY'
+                out.append(item)
+    return out
+
+
+def recover_row_fragments(raw, filename, rc):
+    # Diagnostic only. Do not repair tags, delete characters, infer cells, or
+    # certify any row from a failed document. Reparse the exact text fragment.
+    from html.parser import HTMLParser
+    encodings=('utf-16',) if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else ('utf-8-sig','cp949','euc-kr')
+    if raw.startswith(b'<\x00'):encodings=('utf-16-le',)
+    elif raw.startswith(b'\x00<'):encodings=('utf-16-be',)
+    text=None
+    for enc in encodings:
+        try:text=raw.decode(enc);break
+        except UnicodeError:continue
+    if text is None or re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b',text,re.I):return []
+    # Bound resource use. No tolerant DOM or external resources are used.
+    if len(text)>LIMIT:return []
+    offsets=[0]
+    offsets.extend(m.end() for m in re.finditer('\n',text))
+    class Rows(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False);self.start=None;self.idx=0;self.found=[];self.nested=0;self.blocked=False
+        def position(self):
+            line,col=self.getpos();return offsets[line-1]+col
+        def handle_starttag(self,name,attrs):
+            if name!='tr':return
+            if self.start is not None:
+                self.nested+=1;return
+            self.start=self.position();self.nested=0
+        def handle_startendtag(self,name,attrs):
+            pass
+        def handle_endtag(self,name):
+            if name!='tr' or self.start is None:return
+            if self.nested:
+                self.nested-=1;return
+            pos=self.position();close=re.match(r'</TR\s*>',text[pos:],re.I);start=self.start;self.start=None
+            self.idx+=1
+            if not close or pos-start>512*1024 or len(self.found)>=100:return
+            fragment=text[start:pos+close.end()]
+            if not re.search(r'가중|weighted',fragment,re.I):return
+            try:node=strict_xml(fragment.encode('utf-8'))
+            except (ValueError,UnicodeError):return
+            if tag(node)!='TR' or any(tag(x)=='TR' for x in list(node.iter())[1:]):return
+            self.found.extend(row_candidates(node,filename,self.idx-1,rc,True))
+        def handle_decl(self,decl):self.blocked=True
+        def unknown_decl(self,data):self.blocked=True
+    parser=Rows()
+    try:parser.feed(text);parser.close()
+    except (ValueError,AssertionError,UnicodeError):return []
+    return [] if parser.blocked else parser.found[:100]
+
+
 def weighted_candidates(blob,rc):
     if not zipfile.is_zipfile(io.BytesIO(blob)):
         try:
             status=ET.fromstring(blob).findtext('status')
             return {'state':'API_'+status if status and re.fullmatch(r'\d{3}',status) else 'DOCUMENT_NOT_ZIP'}
         except Exception:return {'state':'DOCUMENT_NOT_ZIP'}
-    candidates=[]; parse_errors=0; error_types=Counter()
+    candidates=[]; recovered=[]; parse_errors=0; error_types=Counter()
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         files=[i for i in z.infolist() if i.filename.lower().endswith('.xml')]
         if not files or len(files)>40 or sum(i.file_size for i in files)>LIMIT:return {'state':'HOLD_DOCUMENT_SIZE'}
         for f in files:
-            try:
-                root=strict_xml(z.read(f))
-            except ValueError as exc:
-                parse_errors+=1;error_types[str(exc)]+=1;continue
+            try:raw=z.read(f)
             except Exception:
-                parse_errors+=1;error_types["XML_READ_ERROR"]+=1;continue
+                parse_errors+=1;error_types['XML_READ_ERROR']+=1;continue
+            try:root=strict_xml(raw)
+            except ValueError as exc:
+                parse_errors+=1;reason=str(exc);error_types[reason]+=1
+                if reason in ('XML_PARSE_CODE_4','XML_PARSE_CODE_7'):
+                    # Isolate strictly parseable original rows; never promote partial documents.
+                    found=recover_row_fragments(raw,f.filename,rc)
+                    recovered.extend(found[:max(0,100-len(recovered))])
+                continue
+            except Exception:
+                parse_errors+=1;error_types['XML_READ_ERROR']+=1;continue
             for idx,row in enumerate(e for e in root.iter() if tag(e)=='TR'):
-                cells=[' '.join(''.join(c.itertext()).split()) for c in row if tag(c) in ('TD','TH','TE','TU')]
-                for col,label in enumerate(cells):
-                    if weighted_label(label):
-                        vals=[{'column':i,'value':number(v)} for i,v in enumerate(cells) if i!=col and number(v) is not None]
-                        if vals:candidates.append({'file':Path(f.filename).name,'row_index':idx,'label':label[:180],'numeric_cells':vals,'receipt':rc})
-                        if len(candidates)>=100:return {'state':'HOLD_TOO_MANY_WEIGHTED_ROWS'}
-    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'xml_parse_errors':parse_errors,'xml_error_types':dict(error_types),'receipt':rc,'parser_version':PARSER_VERSION}
+                candidates.extend(row_candidates(row,f.filename,idx,rc))
+                if len(candidates)>=100:return {'state':'HOLD_TOO_MANY_WEIGHTED_ROWS'}
+    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'fragment_review_rows':recovered,'xml_parse_errors':parse_errors,'xml_error_types':dict(error_types),'receipt':rc,'parser_version':PARSER_VERSION}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -215,7 +280,7 @@ def reusable(entry,task):
     if task['kind']=='ending':return state=='ENDING_COMMON_SHARE_CANDIDATE'
     if result.get('xml_parse_errors')!=0:return False
     if state=='WEIGHTED_ROWS_UNREVIEWED':return True
-    return state=='HOLD_NO_WEIGHTED_ROWS' and result.get('parser_version')==PARSER_VERSION
+    return state=='HOLD_NO_WEIGHTED_ROWS' and result.get('parser_version') in (4,PARSER_VERSION)
 
 
 def cooldown(entry,task,day):
@@ -248,6 +313,9 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
         if xml_diagnostics is not None:
             xml_diagnostics.update(result.get('xml_error_types',{}))
+            if result.get('fragment_review_rows'):
+                xml_diagnostics['STRICT_FRAGMENT_REVIEW_DOCUMENTS']+=1
+                xml_diagnostics['STRICT_FRAGMENT_REVIEW_ROWS']+=len(result['fragment_review_rows'])
         # Only aggregate error codes are public; partial rows stay encrypted.
         # Only valid immutable results count as evidence cache updates. A failed/ambiguous
         # response stores retry metadata only, never substitutes for evidence.
@@ -256,7 +324,7 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
             retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)
-            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),'partial_review_rows':result.get('rows',[]) if result['state']=='HOLD_XML_PARSE_INCOMPLETE' else [],'document_sha256':result.get('document_sha256','')},'retry_after_market_date':retry.strftime('%Y%m%d')}
+            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),'partial_review_rows':(result.get('rows',[])+result.get('fragment_review_rows',[])) if result['state']=='HOLD_XML_PARSE_INCOMPLETE' else [],'document_sha256':result.get('document_sha256','')},'retry_after_market_date':retry.strftime('%Y%m%d')}
             metadata+=1;save_cache(path,entries,key)
     return counts,changed,metadata
 
@@ -328,6 +396,20 @@ def self_test():
     assert partial['state']=='HOLD_XML_PARSE_INCOMPLETE' and partial['rows'] and partial['xml_error_types']
     assert not reusable({'task':old['task'],'result':partial},old['task'])
     print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 17')
+    # Error 4 and 7 fixtures; unchanged strict behavior and encrypted review only.
+    row='<TR><TD>가중평균 유통보통주식의 수</TD><TD>1,000</TD></TR>'
+    for broken in ('<DOC>\x01'+row+'</DOC>','<DOC><BAD></OTHER>'+row+'</DOC>'):
+        x=weighted_candidates(doc(broken),rc)
+        assert x['state']=='HOLD_XML_PARSE_INCOMPLETE' and x['fragment_review_rows'][0]['numeric_cells'][0]['value']==1000
+        assert not reusable({'task':old['task'],'result':x},old['task']) and not x['rows']
+    badrow=row.replace('1,000','1\x01000')
+    assert not recover_row_fragments(badrow.encode(),'bad.xml',rc)
+    assert not recover_row_fragments(('<!--'+row+'-->').encode(),'bad.xml',rc)
+    assert not recover_row_fragments(('<!DOCTYPE DOC [<!ENTITY x "bad">]>'+row).encode(),'bad.xml',rc)
+    assert not recover_row_fragments(('<TR>'+row+'</TR>').encode(),'bad.xml',rc)
+    assert reusable({**old,'result':{**old['result'],'parser_version':4}},old['task'])
+    print('SHARE_XML_FRAGMENT_REVIEW_SELF_TEST_PASS 7')
+
     client=Client('fixture',200,4500)
     assert client.max_seconds==4500 and client.deadline>time.monotonic()+4490
     assert client.stop_reason({})=='NO_BUDGET_PENDING_TASKS'
