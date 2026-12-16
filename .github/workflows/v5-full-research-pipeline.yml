@@ -26,7 +26,7 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +75,8 @@ jobs:
           terminal={'ATTEMPT_FINISHED','ATTEMPT_FAILED_OR_INCOMPLETE'}
           # Direct R14 fan-out can start before shares. Keep the morning trigger because
           # chained workflow_run depth is limited. Fetch fresh inputs before computing.
-          until=time.monotonic()+2100
+          # Match the share collector (up to 75 minutes) plus its gate and publication.
+          until=time.monotonic()+6000
           while True:
               refresh()
               try:active=shares_active()
