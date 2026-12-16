@@ -112,7 +112,22 @@ def weighted_candidates(blob,rc):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 class Client:
-    def __init__(self,key,limit=200):self.key=key;self.calls=0;self.stop=False;self.limit=limit;self.deadline=time.monotonic()+1200
+    def __init__(self,key,limit=200,max_seconds=1200,stop_before_kst=False):
+        require(type(max_seconds) is int and 0<=max_seconds<=4500,'INVALID_COLLECTION_SECONDS')
+        self.key=key;self.calls=0;self.stop=False;self.limit=limit
+        self.max_seconds=max_seconds
+        if stop_before_kst:
+            now=dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
+            cutoff=now.replace(hour=17,minute=54,second=0,microsecond=0)
+            # No new request after the cutoff; retain a minute for a bounded in-flight request.
+            self.max_seconds=min(max_seconds,max(0,int((cutoff-now).total_seconds())))
+        self.deadline=time.monotonic()+self.max_seconds
+    def stop_reason(self,counts):
+        if self.stop:return 'API_STOP_SIGNAL'
+        if self.calls>=self.limit:return 'CALL_BUDGET_EXHAUSTED'
+        if counts.get('PENDING_BUDGET_OR_STOP',0):
+            return 'TIME_BUDGET_EXHAUSTED' if time.monotonic()>=self.deadline else 'PENDING_UNCLASSIFIED'
+        return 'NO_BUDGET_PENDING_TASKS' 
     def get(self,endpoint,params):
         require(endpoint in ('stockTotqySttus.json','document.xml'),'INVALID_ENDPOINT')
         if self.stop or self.calls>=self.limit or time.monotonic()>=self.deadline:return None
@@ -313,18 +328,33 @@ def self_test():
     assert partial['state']=='HOLD_XML_PARSE_INCOMPLETE' and partial['rows'] and partial['xml_error_types']
     assert not reusable({'task':old['task'],'result':partial},old['task'])
     print('SHARE_PARSER_COOLDOWN_SELF_TEST_PASS 17')
+    client=Client('fixture',200,4500)
+    assert client.max_seconds==4500 and client.deadline>time.monotonic()+4490
+    assert client.stop_reason({})=='NO_BUDGET_PENDING_TASKS'
+    client.calls=200;assert client.stop_reason({})=='CALL_BUDGET_EXHAUSTED'
+    client.stop=True;assert client.stop_reason({})=='API_STOP_SIGNAL'
+    client=Client('fixture',200,0)
+    assert client.get('document.xml',{}) is None and client.calls==0
+    assert client.stop_reason({'PENDING_BUDGET_OR_STOP':1})=='TIME_BUDGET_EXHAUSTED'
+    try:Client('fixture',200,4501)
+    except ValueError:pass
+    else:raise AssertionError('UNBOUNDED_DURATION_ACCEPTED')
+    print('SHARE_COLLECTION_WINDOW_SELF_TEST_PASS 7')
 
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--self-test',action='store_true');ap.add_argument('--collect',action='store_true');ap.add_argument('--max-calls',type=int,default=200);ap.add_argument('--root',type=Path,default=Path.cwd());ap.add_argument('--out',type=Path,default=Path('/tmp/v5-full-shares'));a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--self-test',action='store_true');ap.add_argument('--collect',action='store_true');ap.add_argument('--max-calls',type=int,default=200);ap.add_argument('--max-seconds',type=int,default=1200);ap.add_argument('--stop-before-kst',action='store_true');ap.add_argument('--root',type=Path,default=Path.cwd());ap.add_argument('--out',type=Path,default=Path('/tmp/v5-full-shares'));a=ap.parse_args()
     if a.self_test:self_test();return
     require(1<=a.max_calls<=MAX_CALLS,'INVALID_API_BUDGET')
+    require(0<=a.max_seconds<=4500,'INVALID_COLLECTION_SECONDS')
     scope,metrics,link,holds,hashes=load_sources(a.root);report,tasks=plan_scope(scope,metrics,link,holds)
     path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={};xml_diagnostics=Counter()
+    stop_reason='PLAN_ONLY';effective_seconds=0;started=time.monotonic()
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics);calls=client.calls
+        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
     report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect;report['xml_error_types']=dict(xml_diagnostics);report['parser_version']=PARSER_VERSION
+    report.update(collection_stop_reason=stop_reason,collection_time_budget_seconds=effective_seconds,collection_elapsed_seconds=round(time.monotonic()-started,1))
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
     # Publish aggregate counts only; detailed receipt task IDs and evidence are not emitted.
     summary={k:v for k,v in report.items() if k!='rows'};a.out.mkdir(parents=True,exist_ok=True);(a.out/'share_summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
