@@ -1,14 +1,17 @@
 {
-  "latest_trading_date": "20261215",
+  "latest_trading_date": "20261216",
   "sessions_stored": 70,
-  "total_rows_stored": 193674,
+  "total_rows_stored": 193681,
   "kospi_rows_latest": 934,
   "kosdaq_rows_latest": 1837,
-  "marketcap_1000uk_screened": 1325,
+  "marketcap_1000uk_screened": 1319,
   "spac_excluded": 0,
   "ma10_unavailable": 1,
   "golden_cross_eligible": 1324,
   "golden_cross_3d": 192,
   "uptrend_maintained": 610,
-  "note": "Technical observation only; not investment grade S/A/B or buy advice."
+  "note": "Official KRX price source updated; technical indicator metrics retain their own as-of date; no investment authorization.",
+  "technical_indicators_asof": "20261215",
+  "indicator_metrics_asof": "20261215",
+  "technical_indicators_status": "STALE_PENDING_ORIGINAL_V4_G_REBUILD"
 }
