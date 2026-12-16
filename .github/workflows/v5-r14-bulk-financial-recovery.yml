@@ -3,15 +3,22 @@ name: KRX v5 R14 Bulk Financial Recovery
   workflow_dispatch:
     inputs:
       mode:
-        description: 'plan = zero API; bulk_annual = annual major-account candidates only'
+        description: 'plan = zero API; bulk_annual = new collection; resume_annual = reuse prior artifact'
         type: choice
         required: true
         default: plan
         options:
           - plan
           - bulk_annual
+          - resume_annual
+      resume_run_id:
+        description: 'Prior bulk recovery run ID (required for resume_annual)'
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: krx-v5-r14-dart-m
   cancel-in-progress: false
@@ -19,7 +26,7 @@ jobs:
   recover:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,19 +35,54 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Validate prior recovery run
+        if: ${{ inputs.mode == 'resume_annual' }}
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIOR_RUN: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          python - <<'PYTHON'
+          import json, os, re, subprocess
+          repo=os.environ['GITHUB_REPOSITORY']; rid=os.environ['PRIOR_RUN']
+          assert re.fullmatch(r'[0-9]+',rid) and rid!=os.environ['GITHUB_RUN_ID'], 'INVALID_PRIOR_RUN'
+          def api(path):
+              return json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/'+path],text=True))
+          run=api('actions/runs/'+rid)
+          workflow=api('actions/workflows/v5-r14-bulk-financial-recovery.yml')
+          assert run['workflow_id']==workflow['id'] and run['head_branch']=='main' and run['event']=='workflow_dispatch' and run['status']=='completed', 'PRIOR_RUN_IDENTITY_MISMATCH'
+          assert run['head_repository']['full_name']==repo and run['repository']['full_name']==repo, 'PRIOR_REPOSITORY_MISMATCH'
+          artifacts=api('actions/runs/'+rid+'/artifacts')['artifacts']
+          allowed={'r14-bulk-recovery-bulk_annual','r14-bulk-recovery-resume_annual'}
+          matches=[a for a in artifacts if a['name'] in allowed and not a['expired']]
+          assert len(matches)==1,'PRIOR_ARTIFACT_MISSING_OR_AMBIGUOUS'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('name='+matches[0]['name']+'\n')
+          print('R14_PRIOR_ARTIFACT',matches[0]['id'])
+          PYTHON
+      - name: Download previous validated recovery artifact
+        if: ${{ inputs.mode == 'resume_annual' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.prior.outputs.name }}
+          path: /tmp/r14-bulk-prior
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.resume_run_id }}
       - name: Plan or collect isolated annual bulk receipt candidates
         env:
           RECOVERY_MODE: ${{ inputs.mode }}
-          DART_API_KEY: ${{ inputs.mode == 'bulk_annual' && secrets.DART_API_KEY || '' }}
+          DART_API_KEY: ${{ inputs.mode != 'plan' && secrets.DART_API_KEY || '' }}
+          PRIOR_RUN: ${{ inputs.resume_run_id }}
         run: |
           set -euo pipefail
           cat > /tmp/r14_bulk_recovery.py <<'PYTHON'
-          import csv, hashlib, json, math, os, re, subprocess, sys
+          import csv, hashlib, json, math, os, re, subprocess, sys, time, tempfile
           from collections import Counter, defaultdict
           from datetime import datetime
           from pathlib import Path
           from urllib.parse import urlencode
           from urllib.request import urlopen
+          from urllib.error import HTTPError, URLError
           
           MAX_CALLS = 30
           BATCH = 100
@@ -169,41 +211,92 @@ jobs:
                   result[code]={'state':'BULK_CFS_RECEIPT_CANDIDATE_REVIEW_ONLY','receipt':rec,'cfs_rows':len(cfs),'legacy_receipt_match':rec in requested['legacy_receipt_leads'],'current_receipt_match':rec==requested['current_receipt'],'latest_filing_verified':False,'exact_full_accounts_verified':False}
               return result
           
+          class RetryableRequestError(RuntimeError): pass
+
           def request_batch(batch,year,key):
               params={'crtfc_key':key,'corp_code':','.join(r['corp_code'] for r in batch),'bsns_year':str(year),'reprt_code':'11011'}
               try:
                   with urlopen('https://opendart.fss.or.kr/api/fnlttMultiAcnt.json?'+urlencode(params),timeout=45) as res:
                       raw=res.read(15_000_001)
-                  require(len(raw)<=15_000_000,'RESPONSE_TOO_LARGE')
-                  return json.loads(raw)
-              except Exception:
-                  # No request URL, key, or response message in logs.
-                  raise RuntimeError('DART_REQUEST_OR_DECODE_FAILED') from None
-          
-          def run_bulk(plan):
-              key=os.getenv('DART_API_KEY',''); require(bool(key),'DART_KEY_MISSING')
-              results={}; calls=0; failure=''; batches=[]; queue=plan['queue']
+              except HTTPError as exc:
+                  # Never log URLs, response bodies or API keys. Rate limits are not retried.
+                  code=int(exc.code)
+                  cls=RetryableRequestError if 500<=code<=599 else RuntimeError
+                  raise cls('DART_HTTP_'+str(code)) from None
+              except (URLError,TimeoutError,OSError) as exc:
+                  raise RetryableRequestError('DART_TRANSPORT_'+type(exc).__name__.upper()) from None
+              require(len(raw)<=15_000_000,'RESPONSE_TOO_LARGE')
+              try: return json.loads(raw)
+              except (ValueError,UnicodeError): raise RetryableRequestError('DART_RESPONSE_DECODE_FAILED') from None
+
+          def requested_rows(batch):
+              return [{'code':r['code'],'corp_code':r['corp_code']} for r in batch]
+
+          def restore_prior(plan,prior_dir):
+              old_plan=read(prior_dir/'recovery_plan.json'); old_result=read(prior_dir/'bulk_result.json')
+              # Exact source fingerprints, scope, date, ordered queue and policy must match.
+              require(old_plan==plan,'PRIOR_PLAN_CHANGED_NO_API_CALLED')
+              require(old_result.get('market_date')==plan['market_date'] and old_result.get('annual_year')==plan['annual_year'],'PRIOR_RESULT_DATE_MISMATCH')
+              require(old_result.get('state') in ('BULK_PARTIAL_HOLD','BULK_CANDIDATE_COLLECTION_COMPLETE') and old_result.get('canonical_cache_modified') is False and old_result.get('investment_decisions_authorized') is False and old_result.get('final_buy_signals')==0,'PRIOR_RESULT_INVALID')
+              calls=old_result.get('api_calls'); require(type(calls) is int and 0<=calls<=MAX_CALLS,'PRIOR_BUDGET_INVALID')
+              queue=plan['queue']; chunks={tuple(r['code'] for r in queue[i:i+BATCH]):queue[i:i+BATCH] for i in range(0,len(queue),BATCH)}
+              results={}; batches=[]; names=set()
+              for item in old_result['batch_files']:
+                  name=item['file']; require(isinstance(name,str) and re.fullmatch(r'batch-[0-9]{3}\.json',name) and name not in names,'PRIOR_BATCH_NAME_INVALID')
+                  require(1<=int(name[6:9])<=calls,'PRIOR_BATCH_CALL_INVALID'); names.add(name)
+                  path=prior_dir/name; require(path.is_file() and digest(path)==item['sha256'],'PRIOR_BATCH_HASH_MISMATCH')
+                  record=read(path); codes=tuple(r['code'] for r in record['requested']); batch=chunks.get(codes)
+                  require(batch is not None and record['requested']==requested_rows(batch) and item['requested']==len(batch),'PRIOR_BATCH_SCOPE_MISMATCH')
+                  require(record['annual_year']==plan['annual_year'] and record['reprt_code']=='11011','PRIOR_BATCH_PERIOD_MISMATCH')
+                  require(not set(codes)&set(results),'PRIOR_DUPLICATE_BATCH')
+                  inspected=inspect_response(record['response'],batch,plan['annual_year'],plan['market_date'])
+                  require(all(old_result['rows'].get(k)==v for k,v in inspected.items()),'PRIOR_BATCH_RESULT_MISMATCH')
+                  results.update(inspected); batches.append(item)
+              require(len(batches)<=calls and set(old_result['rows'])=={r['code'] for r in queue},'PRIOR_COVERAGE_MISMATCH')
+              require(all(v.get('state') in ('HOLD_BATCH_FAILED','HOLD_BATCH_NOT_ATTEMPTED') for k,v in old_result['rows'].items() if k not in results),'PRIOR_UNBACKED_RESULT')
+              require(dict(Counter(v['state'] for v in old_result['rows'].values()))==old_result['counts'],'PRIOR_COUNTS_MISMATCH')
+              # Copy original bytes only after validating every prior batch.
+              OUT.mkdir(parents=True,exist_ok=True)
+              for item in batches: (OUT/item['file']).write_bytes((prior_dir/item['file']).read_bytes())
+              return results,calls,batches
+
+          def run_bulk(plan, resume=False):
+              results={}; calls=0; failure=''; batches=[]; queue=plan['queue']; prior_run=''
+              if resume:
+                  prior_run=os.environ['PRIOR_RUN']
+                  results,calls,batches=restore_prior(plan,Path('/tmp/r14-bulk-prior'))
+                  print('R14_BULK_RESUME',json.dumps({'prior_run_id':prior_run,'reused_rows':len(results),'prior_calls':calls,'remaining_rows':len(queue)-len(results)}))
+              reused=len(results); prior_calls=calls
+              key=os.getenv('DART_API_KEY',''); require(bool(key) or reused==len(queue),'DART_KEY_MISSING')
               for start in range(0,len(queue),BATCH):
-                  require(calls<MAX_CALLS,'API_BUDGET_EXCEEDED')
-                  batch=queue[start:start+BATCH]; calls+=1
-                  try:
-                      payload=request_batch(batch,plan['annual_year'],key)
-                      inspected=inspect_response(payload,batch,plan['annual_year'],plan['market_date'])
-                      # Preserve exact response rows in a separate temporary artifact, not main.
-                      name=f'batch-{calls:03d}.json'
-                      checksum=save(name,{'requested':[{'code':r['code'],'corp_code':r['corp_code']} for r in batch],'annual_year':plan['annual_year'],'reprt_code':'11011','response':{'status':payload.get('status'),'list':payload.get('list',[])}})
-                      batches.append({'file':name,'sha256':checksum,'requested':len(batch)})
-                      results.update(inspected)
-                  except Exception as exc:
-                      failure=str(exc) if isinstance(exc, (ValueError,RuntimeError)) and re.fullmatch(r'[A-Z0-9_]+',str(exc)) else 'BATCH_VALIDATION_FAILED'
+                  batch=queue[start:start+BATCH]; done=[r['code'] in results for r in batch]
+                  if all(done): continue
+                  require(not any(done),'PARTIAL_PRIOR_BATCH')
+                  for attempt in range(3):
+                      if calls>=MAX_CALLS:
+                          failure='API_CHAIN_BUDGET_EXHAUSTED';break
+                      calls+=1
+                      try:
+                          payload=request_batch(batch,plan['annual_year'],key)
+                          inspected=inspect_response(payload,batch,plan['annual_year'],plan['market_date'])
+                          name=f'batch-{calls:03d}.json'
+                          checksum=save(name,{'requested':requested_rows(batch),'annual_year':plan['annual_year'],'reprt_code':'11011','response':{'status':payload.get('status'),'list':payload.get('list',[])}})
+                          batches.append({'file':name,'sha256':checksum,'requested':len(batch)})
+                          results.update(inspected);failure='';break
+                      except Exception as exc:
+                          failure=str(exc) if isinstance(exc,(ValueError,RuntimeError)) and re.fullmatch(r'[A-Z0-9_]+',str(exc)) else 'BATCH_VALIDATION_FAILED'
+                          print('R14_BULK_BATCH_HOLD',json.dumps({'batch':start//BATCH+1,'chain_call':calls,'attempt':attempt+1,'reason':failure}))
+                          if not isinstance(exc,RetryableRequestError) or attempt==2 or calls>=MAX_CALLS: break
+                          time.sleep(2*(attempt+1))
+                  if failure:
                       for r in batch: results[r['code']]={'state':'HOLD_BATCH_FAILED'}
                       break
               for r in queue: results.setdefault(r['code'],{'state':'HOLD_BATCH_NOT_ATTEMPTED'})
-              output={'market_date':plan['market_date'],'annual_year':plan['annual_year'],'api_calls':calls,'state':'BULK_CANDIDATE_COLLECTION_COMPLETE' if not failure else 'BULK_PARTIAL_HOLD','error':failure,'counts':dict(Counter(v['state'] for v in results.values())),'rows':results,'batch_files':batches,'investment_decisions_authorized':False,'final_buy_signals':0,'canonical_cache_modified':False,'financial_disclosure_asof_verified':False}
+              output={'market_date':plan['market_date'],'annual_year':plan['annual_year'],'api_calls':calls,'api_calls_this_run':calls-prior_calls,'prior_run_id':prior_run,'reused_rows':reused,'state':'BULK_CANDIDATE_COLLECTION_COMPLETE' if not failure else 'BULK_PARTIAL_HOLD','error':failure,'counts':dict(Counter(v['state'] for v in results.values())),'rows':results,'batch_files':batches,'investment_decisions_authorized':False,'final_buy_signals':0,'canonical_cache_modified':False,'financial_disclosure_asof_verified':False}
               save('bulk_result.json',output)
               print('R14_BULK_RESULT',json.dumps({k:v for k,v in output.items() if k not in ('rows','batch_files')},ensure_ascii=False))
               if failure: raise RuntimeError(failure)
-          
+
           def self_test():
               day='20261215'; year=2025; rec='20260318001027'; code='000020'; corp='00119195'; k=f'{code}:{year}:annual'
               legacy={'state':'FILING_CANDIDATES_FOUND','corp_code':corp,'financial_cache_key':k,'candidates':[{'rcept_no':rec,'rcept_dt':'20260318','report_nm':'사업보고서 (2025.12)'},{'rcept_no':'20270101000001','rcept_dt':'20270101','report_nm':'사업보고서 (2025.12)'}]}
@@ -227,13 +320,41 @@ jobs:
               assert not saved_archive_available(ROOT,{}, {}, {},corp,year,day)
               print('R14_BULK_SELF_TEST_PASS 13')
           
+          def resume_self_test():
+              global OUT
+              old_out=OUT
+              with tempfile.TemporaryDirectory() as temp:
+                  prior=Path(temp)/'prior'; prior.mkdir(); OUT=prior
+                  day='20261215'; year=2025; rec='20260318001027'
+                  q=[{'code':f'{i:06d}','corp_code':f'{i:08d}','legacy_receipt_leads':[],'current_receipt':''} for i in range(1,102)]
+                  plan={'market_date':day,'annual_year':year,'queue':q,'source_sha256':{'dummy':'hash'}}
+                  batch=q[:100]; payload={'status':'013','list':[]}; inspected=inspect_response(payload,batch,year,day)
+                  save('recovery_plan.json',plan)
+                  name='batch-001.json'; h=save(name,{'requested':requested_rows(batch),'annual_year':year,'reprt_code':'11011','response':payload})
+                  rows={**inspected,q[-1]['code']:{'state':'HOLD_BATCH_FAILED'}}
+                  previous={'market_date':day,'annual_year':year,'api_calls':2,'state':'BULK_PARTIAL_HOLD','canonical_cache_modified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'rows':rows,'counts':dict(Counter(v['state'] for v in rows.values())),'batch_files':[{'file':name,'sha256':h,'requested':100}]}
+                  save('bulk_result.json',previous); OUT=Path(temp)/'out'
+                  got,calls,batches=restore_prior(plan,prior)
+                  assert len(got)==100 and calls==2 and len(batches)==1
+                  assert digest(OUT/name)==h and q[-1]['code'] not in got
+                  for bad_plan in ({**plan,'market_date':'20261216'},{**plan,'source_sha256':{'dummy':'changed'}}):
+                      try: restore_prior(bad_plan,prior)
+                      except ValueError as e: assert str(e)=='PRIOR_PLAN_CHANGED_NO_API_CALLED'
+                      else: raise AssertionError('EXPECTED_PLAN_REJECTION')
+                  (prior/name).write_text('{}')
+                  try: restore_prior(plan,prior)
+                  except ValueError as e: assert str(e)=='PRIOR_BATCH_HASH_MISMATCH'
+                  else: raise AssertionError('EXPECTED_HASH_REJECTION')
+              OUT=old_out
+              print('R14_BULK_RESUME_SELF_TEST_PASS 5')
+
           if __name__=='__main__':
-              self_test()
+              self_test(); resume_self_test()
               if '--self-test' not in sys.argv:
-                  mode=os.environ.get('RECOVERY_MODE','plan');require(mode in ('plan','bulk_annual'),'BAD_MODE')
+                  mode=os.environ.get('RECOVERY_MODE','plan');require(mode in ('plan','bulk_annual','resume_annual'),'BAD_MODE')
                   plan=build_plan(ROOT);save('recovery_plan.json',plan)
                   print('R14_BULK_PLAN',json.dumps({k:v for k,v in plan.items() if k not in ('rows','queue','source_sha256')},ensure_ascii=False))
-                  if mode=='bulk_annual': run_bulk(plan)
+                  if mode in ('bulk_annual','resume_annual'): run_bulk(plan,resume=mode=='resume_annual')
                   require(all(digest(ROOT/p)==h for p,h in plan['source_sha256'].items()),'PROTECTED_INPUT_CHANGED')
                   subprocess.run(['git','diff','--exit-code'],check=True)
           PYTHON
