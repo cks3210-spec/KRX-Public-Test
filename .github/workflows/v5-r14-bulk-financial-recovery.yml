@@ -1,0 +1,249 @@
+name: KRX v5 R14 Bulk Financial Recovery
+'on':
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'plan = zero API; bulk_annual = annual major-account candidates only'
+        type: choice
+        required: true
+        default: plan
+        options:
+          - plan
+          - bulk_annual
+permissions:
+  contents: read
+concurrency:
+  group: krx-v5-r14-dart-m
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Plan or collect isolated annual bulk receipt candidates
+        env:
+          RECOVERY_MODE: ${{ inputs.mode }}
+          DART_API_KEY: ${{ inputs.mode == 'bulk_annual' && secrets.DART_API_KEY || '' }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/r14_bulk_recovery.py <<'PYTHON'
+          import csv, hashlib, json, math, os, re, subprocess, sys
+          from collections import Counter, defaultdict
+          from datetime import datetime
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+          
+          MAX_CALLS = 30
+          BATCH = 100
+          ROOT = Path.cwd()
+          OUT = Path('/tmp/r14-bulk-recovery')
+          
+          def require(ok, message):
+              if not ok:
+                  raise ValueError(message)
+          
+          def read(p):
+              return json.loads(p.read_text(encoding='utf-8-sig'))
+          
+          def digest(p):
+              return hashlib.sha256(p.read_bytes()).hexdigest()
+          
+          def save(name, data):
+              OUT.mkdir(parents=True, exist_ok=True)
+              p = OUT / name
+              p.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)+'\n', encoding='utf-8')
+              return digest(p)
+          
+          def valid_day(value):
+              try:
+                  return isinstance(value,str) and bool(re.fullmatch(r'20\d{6}',value)) and datetime.strptime(value,'%Y%m%d') is not None
+              except ValueError:
+                  return False
+          
+          def valid_receipt(value, day):
+              return isinstance(value,str) and bool(re.fullmatch(r'\d{14}',value)) and valid_day(value[:8]) and value[:8] <= day
+          
+          def candidates(record, code, corp, year, day):
+              if not isinstance(record,dict) or record.get('state')!='FILING_CANDIDATES_FOUND' or record.get('corp_code')!=corp or record.get('financial_cache_key')!=f'{code}:{year}:annual':
+                  return []
+              values = set()
+              for c in record.get('candidates',[]):
+                  if not isinstance(c,dict): continue
+                  rec, date, title = c.get('rcept_no'),c.get('rcept_dt'),str(c.get('report_nm',''))
+                  if valid_receipt(rec,day) and valid_day(date) and date<=day and re.search(rf'사업보고서\s*\({year}\.12\)',title) and '철회' not in title:
+                      values.add(rec)
+              return sorted(values)
+          
+          def saved_archive_available(root, entry, decision, event, corp, year, day):
+              if not all(isinstance(x,dict) for x in (entry,decision,event)): return False
+              rec=entry.get('receipt')
+              if not valid_receipt(rec,day) or entry.get('corp_code')!=corp or entry.get('year')!=year or entry.get('period')!='annual' or entry.get('amount_basis')!='ANNUAL' or entry.get('fs_div')!='CFS': return False
+              if decision.get('receipt')!=rec or decision.get('result')!='ALREADY_LINKED' or event.get('receipt')!=rec or event.get('state')!='ARCHIVED': return False
+              if event.get('corp_code')!=corp or event.get('year')!=year or event.get('period')!='annual' or not valid_day(event.get('filing_date')) or event['filing_date']>day: return False
+              if not all(type(entry.get('accounts',{}).get(k)) is int for k in ('profit','equity')): return False
+              rel=f'data/v5_financial_m/filing_refresh/raw/{rec}_CFS.json.gz'
+              p=root/rel
+              return entry.get('archive')==event.get('archive')==rel and p.is_file() and entry.get('sha256')==event.get('sha256')==digest(p)
+          
+          def build_plan(root):
+              sys.path.insert(0,str(root/'scripts'))
+              from v5_evaluation_scope import build_scope,evaluation_codes
+              data=root/'data'; f=data/'v5_financial_m'; store=f/'filing_refresh'
+              summary=data/'summary.json'; market=data/'latest.csv'; day=read(summary)['latest_trading_date']
+              require(valid_day(day),'INVALID_MARKET_DATE')
+              archive=data/'v5_official_market_archive'/f'{day}.csv'
+              require(archive.is_file() and market.read_bytes().replace(b'\r\n',b'\n')==archive.read_bytes().replace(b'\r\n',b'\n'),'OFFICIAL_MARKET_ARCHIVE_MISMATCH')
+              classes=sorted(p for p in (data/'v5_official_shareclass_archive').glob('*.json') if valid_day(p.stem) and p.stem<=day)
+              require(bool(classes),'NO_OFFICIAL_CLASS_ARCHIVE')
+              cl=read(classes[-1]); require(cl['market_date']==classes[-1].stem,'CLASS_DATE_MISMATCH')
+              with market.open(encoding='utf-8-sig',newline='') as fp: rows=list(csv.DictReader(fp))
+              scope=build_scope(day,rows,cl); eligible=evaluation_codes(scope)
+              files=[summary,market,archive,classes[-1],f/'status.json',f/'corp_map.json',f/'dart_disclosure_evidence.json',store/'state.json',store/'analysis_link.json',f/'dart_financial_cache.json',root/'v5_reports/stage28/r14_candidate_exclusion_gate.json',root/'scripts/v5_evaluation_scope.py']
+              hashes={str(p.relative_to(root)):digest(p) for p in files}
+              status,mapping,old,state,link,cache,exclusion=map(read,files[4:11]); year=int(day[:4])-1
+              require(status.get('market_date')==status.get('official_market_date')==link.get('market_date')==day,'FINANCIAL_DATE_MISMATCH')
+              require(state.get('last_attempt_market_date')==day and isinstance(state.get('receipts'),dict),'FILING_STATE_DATE_MISMATCH')
+              require(status.get('cache_records')==len(cache),'CACHE_COUNT_MISMATCH')
+              require(exclusion.get('investment_decisions_authorized') is False and len(set(exclusion['excluded_codes']))==exclusion['excluded_candidate_count'],'EXCLUSION_GATE_INVALID')
+              excluded=set(exclusion['excluded_codes']); latest={}
+              for e in state['receipts'].values():
+                  if e.get('year')!=year or e.get('period')!='annual': continue
+                  rec=e.get('receipt'); fd=e.get('filing_date'); code=e.get('code')
+                  if not valid_receipt(rec,day) or not valid_day(fd) or fd>day or mapping.get(code)!=e.get('corp_code'): continue
+                  rank=(max(rec[:8],fd),rec)
+                  if code not in latest or rank>latest[code][0]: latest[code]=(rank,e)
+              duplicates=Counter(mapping.get(c) for c in eligible if c not in excluded and re.fullmatch(r'\d{6}',c) and re.fullmatch(r'\d{8}',str(mapping.get(c,''))))
+              output=[]
+              for code in sorted(eligible):
+                  corp=mapping.get(code); k=f'{code}:{year}:annual'; ev=latest.get(code,(None,{}))[1]
+                  leads=candidates(old.get(k),code,corp,year,day)
+                  entry=link.get('inputs',{}).get(k,{}); decision=link.get('decisions',{}).get(k,{})
+                  if code in excluded: reason='HOLD_EXPLICIT_CORRECTION_EXCLUSION'
+                  elif not re.fullmatch(r'\d{6}',code) or not re.fullmatch(r'\d{8}',str(corp or '')) or duplicates[corp]>1: reason='HOLD_IDENTITY'
+                  elif saved_archive_available(root,entry,decision,ev,corp,year,day): reason='SAVED_ARCHIVE_ALREADY_LINKED'
+                  elif ev: reason='BULK_EXISTING_CURRENT_RECEIPT'
+                  elif leads: reason='BULK_REUSE_LEGACY_RECEIPT_LEADS'
+                  else: reason='BULK_NO_RECEIPT_METADATA'
+                  output.append({'code':code,'corp_code':corp,'state':reason,'legacy_receipt_leads':leads,'current_receipt':ev.get('receipt',''),'legacy_cache_present':k in cache})
+              require(len(output)==len(eligible),'SCOPE_COVERAGE_MISMATCH')
+              queue=sorted((r for r in output if r['state'].startswith('BULK_')),key=lambda r:(not bool(r['legacy_receipt_leads']),r['code']))
+              counts=dict(Counter(r['state'] for r in output))
+              plan={'market_date':day,'annual_year':year,'market_rows':len(rows),'eligible_rows':len(output),'counts':counts,'source_sha256':hashes,'cache_records':len(cache),'planned_calls':math.ceil(len(queue)/BATCH),'max_calls_per_run':MAX_CALLS,'scope_sha256':scope['scope_sha256'],'scope_hash_note':'Independent scope reconstructed using existing shared scope engine','rows':output,'queue':queue,'investment_decisions_authorized':False,'final_buy_signals':0,'official_per_pbr_verified':False,'financial_disclosure_asof_verified':False}
+              require(plan['planned_calls']<=MAX_CALLS,'ANNUAL_BATCH_BUDGET_EXCEEDED')
+              return plan
+          
+          def inspect_response(payload,batch,year,day):
+              require(isinstance(payload,dict),'BAD_RESPONSE')
+              status=str(payload.get('status',''))
+              if status=='013': return {r['code']:{'state':'HOLD_NO_BULK_DATA'} for r in batch}
+              require(status=='000','DART_STATUS_'+(status if re.fullmatch(r'\d{3}',status) else 'UNKNOWN'))
+              rows=payload.get('list'); require(isinstance(rows,list) and bool(rows),'BAD_RESPONSE_ROWS')
+              by_code={r['code']:r for r in batch}; groups=defaultdict(list)
+              for row in rows:
+                  require(isinstance(row,dict),'BAD_RESPONSE_ROW')
+                  code=row.get('stock_code'); require(code in by_code,'UNEXPECTED_RESPONSE_STOCK_CODE')
+                  groups[code].append(row)
+              result={}
+              for code,requested in by_code.items():
+                  rr=groups.get(code,[])
+                  if not rr: result[code]={'state':'HOLD_NO_BULK_DATA'}; continue
+                  if any(str(x.get('bsns_year'))!=str(year) or str(x.get('reprt_code'))!='11011' or (x.get('corp_code') not in (None,'',requested['corp_code'])) or x.get('fs_div') not in ('CFS','OFS') for x in rr):
+                      result[code]={'state':'HOLD_RESPONSE_IDENTITY_OR_BASIS'};continue
+                  receipts={x.get('rcept_no') for x in rr}
+                  if len(receipts)!=1 or not all(valid_receipt(v,day) for v in receipts):
+                      result[code]={'state':'HOLD_AMBIGUOUS_OR_FUTURE_RECEIPT'};continue
+                  rec=next(iter(receipts)); cfs=[x for x in rr if x.get('fs_div')=='CFS']
+                  if not cfs: result[code]={'state':'HOLD_OFS_ONLY','receipt':rec};continue
+                  if any(x.get('currency')!='KRW' for x in cfs): result[code]={'state':'HOLD_CURRENCY_UNVERIFIED','receipt':rec};continue
+                  # Multi-account rows do not certify exact owner-profit/equity or latest filing.
+                  # Store candidate metadata only; never use these results as canonical accounts.
+                  result[code]={'state':'BULK_CFS_RECEIPT_CANDIDATE_REVIEW_ONLY','receipt':rec,'cfs_rows':len(cfs),'legacy_receipt_match':rec in requested['legacy_receipt_leads'],'current_receipt_match':rec==requested['current_receipt'],'latest_filing_verified':False,'exact_full_accounts_verified':False}
+              return result
+          
+          def request_batch(batch,year,key):
+              params={'crtfc_key':key,'corp_code':','.join(r['corp_code'] for r in batch),'bsns_year':str(year),'reprt_code':'11011'}
+              try:
+                  with urlopen('https://opendart.fss.or.kr/api/fnlttMultiAcnt.json?'+urlencode(params),timeout=45) as res:
+                      raw=res.read(15_000_001)
+                  require(len(raw)<=15_000_000,'RESPONSE_TOO_LARGE')
+                  return json.loads(raw)
+              except Exception:
+                  # No request URL, key, or response message in logs.
+                  raise RuntimeError('DART_REQUEST_OR_DECODE_FAILED') from None
+          
+          def run_bulk(plan):
+              key=os.getenv('DART_API_KEY',''); require(bool(key),'DART_KEY_MISSING')
+              results={}; calls=0; failure=''; batches=[]; queue=plan['queue']
+              for start in range(0,len(queue),BATCH):
+                  require(calls<MAX_CALLS,'API_BUDGET_EXCEEDED')
+                  batch=queue[start:start+BATCH]; calls+=1
+                  try:
+                      payload=request_batch(batch,plan['annual_year'],key)
+                      inspected=inspect_response(payload,batch,plan['annual_year'],plan['market_date'])
+                      # Preserve exact response rows in a separate temporary artifact, not main.
+                      name=f'batch-{calls:03d}.json'
+                      checksum=save(name,{'requested':[{'code':r['code'],'corp_code':r['corp_code']} for r in batch],'annual_year':plan['annual_year'],'reprt_code':'11011','response':{'status':payload.get('status'),'list':payload.get('list',[])}})
+                      batches.append({'file':name,'sha256':checksum,'requested':len(batch)})
+                      results.update(inspected)
+                  except Exception as exc:
+                      failure=str(exc) if isinstance(exc, (ValueError,RuntimeError)) and re.fullmatch(r'[A-Z0-9_]+',str(exc)) else 'BATCH_VALIDATION_FAILED'
+                      for r in batch: results[r['code']]={'state':'HOLD_BATCH_FAILED'}
+                      break
+              for r in queue: results.setdefault(r['code'],{'state':'HOLD_BATCH_NOT_ATTEMPTED'})
+              output={'market_date':plan['market_date'],'annual_year':plan['annual_year'],'api_calls':calls,'state':'BULK_CANDIDATE_COLLECTION_COMPLETE' if not failure else 'BULK_PARTIAL_HOLD','error':failure,'counts':dict(Counter(v['state'] for v in results.values())),'rows':results,'batch_files':batches,'investment_decisions_authorized':False,'final_buy_signals':0,'canonical_cache_modified':False,'financial_disclosure_asof_verified':False}
+              save('bulk_result.json',output)
+              print('R14_BULK_RESULT',json.dumps({k:v for k,v in output.items() if k not in ('rows','batch_files')},ensure_ascii=False))
+              if failure: raise RuntimeError(failure)
+          
+          def self_test():
+              day='20261215'; year=2025; rec='20260318001027'; code='000020'; corp='00119195'; k=f'{code}:{year}:annual'
+              legacy={'state':'FILING_CANDIDATES_FOUND','corp_code':corp,'financial_cache_key':k,'candidates':[{'rcept_no':rec,'rcept_dt':'20260318','report_nm':'사업보고서 (2025.12)'},{'rcept_no':'20270101000001','rcept_dt':'20270101','report_nm':'사업보고서 (2025.12)'}]}
+              assert candidates(legacy,code,corp,year,day)==[rec]
+              assert candidates(legacy,code,'99999999',year,day)==[]
+              assert not valid_day('20260230') and not valid_receipt('20270101000001',day)
+              batch=[{'code':code,'corp_code':corp,'legacy_receipt_leads':[rec],'current_receipt':''}]
+              row={'stock_code':code,'rcept_no':rec,'bsns_year':'2025','reprt_code':'11011','fs_div':'CFS','currency':'KRW'}
+              def test(row): return inspect_response({'status':'000','list':[row]},batch,year,day)[code]
+              assert test(row)['state']=='BULK_CFS_RECEIPT_CANDIDATE_REVIEW_ONLY' and test(row)['legacy_receipt_match']
+              assert test({**row,'fs_div':'OFS'})['state']=='HOLD_OFS_ONLY'
+              assert test({**row,'currency':'USD'})['state']=='HOLD_CURRENCY_UNVERIFIED'
+              assert test({**row,'bsns_year':'2024'})['state']=='HOLD_RESPONSE_IDENTITY_OR_BASIS'
+              assert test({**row,'rcept_no':'20270101000001'})['state']=='HOLD_AMBIGUOUS_OR_FUTURE_RECEIPT'
+              assert inspect_response({'status':'013'},batch,year,day)[code]['state']=='HOLD_NO_BULK_DATA'
+              for payload in ({'status':'020'},{'status':'000','list':[{**row,'stock_code':'000999'}]}):
+                  try: inspect_response(payload,batch,year,day)
+                  except ValueError: pass
+                  else: raise AssertionError('EXPECTED_REJECTION')
+              assert math.ceil(1268/BATCH)==13 and math.ceil(1268/BATCH)<=MAX_CALLS
+              assert not saved_archive_available(ROOT,{}, {}, {},corp,year,day)
+              print('R14_BULK_SELF_TEST_PASS 13')
+          
+          if __name__=='__main__':
+              self_test()
+              if '--self-test' not in sys.argv:
+                  mode=os.environ.get('RECOVERY_MODE','plan');require(mode in ('plan','bulk_annual'),'BAD_MODE')
+                  plan=build_plan(ROOT);save('recovery_plan.json',plan)
+                  print('R14_BULK_PLAN',json.dumps({k:v for k,v in plan.items() if k not in ('rows','queue','source_sha256')},ensure_ascii=False))
+                  if mode=='bulk_annual': run_bulk(plan)
+                  require(all(digest(ROOT/p)==h for p,h in plan['source_sha256'].items()),'PROTECTED_INPUT_CHANGED')
+                  subprocess.run(['git','diff','--exit-code'],check=True)
+          PYTHON
+          python -m py_compile /tmp/r14_bulk_recovery.py
+          python /tmp/r14_bulk_recovery.py
+      - name: Preserve isolated recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r14-bulk-recovery-${{ inputs.mode }}
+          path: /tmp/r14-bulk-recovery/
+          if-no-files-found: warn
+          retention-days: 30
