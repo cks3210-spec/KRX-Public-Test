@@ -106,7 +106,7 @@ jobs:
           def persist(paths,message,day,ref,mode):
               git('add','--',*[str(p.relative_to(ROOT)) for p in paths]);
               changed=git('diff','--cached','--name-only').splitlines()
-              require(all(re.fullmatch(r'data/v5_kis_valuation/(?:token_attempt\.json|sessions/20\d{6}/(?:status\.json|observations\.aes)|comparison/20\d{6}/[a-f0-9_]+sector_v2\.json)',p) for p in changed),'UNEXPECTED_STAGED_FILES')
+              require(all(re.fullmatch(r'data/v5_kis_valuation/(?:token_attempt\.json|sessions/20\d{6}/(?:status\.json|observations\.aes)|comparison/20\d{6}/[a-f0-9_]+sector_v[23]\.json)',p) for p in changed),'UNEXPECTED_STAGED_FILES')
               if changed:
                   base=git('rev-parse','HEAD')
                   # Preserve only encrypted observations and existing aggregate metadata on push failure.
@@ -204,6 +204,10 @@ jobs:
                   elif sign=='3' and diff==0:prior=price
               return {**{k:str(v) if v is not None else None for k,v in vals.items()},'sector_name_kis':sector_name(o.get('bstp_kor_isnm')),'observed_price':str(price) if price is not None else None,'implied_previous_close':str(prior) if prior is not None and prior>0 else None,'previous_close_match':prior==ref if prior is not None and ref is not None else None,'observed_at_kst':dt.datetime.now(KST).isoformat(),'ratio_effective_date_verified':False,'official_krx_per_pbr_verified':False}
 
+          def daily_chart_params(code,day):
+              # FHKST03010100: 0=adjusted, 1=original; use KRX original close.
+              return {'FID_COND_MRKT_DIV_CODE':'J','FID_INPUT_ISCD':code,'FID_INPUT_DATE_1':day,'FID_INPUT_DATE_2':day,'FID_PERIOD_DIV_CODE':'D','FID_ORG_ADJ_PRC':'1'}
+
           def daily_close(obj,code,day):
               require(obj.get('rt_cd')=='0' and isinstance(obj.get('output1'),dict) and isinstance(obj.get('output2'),list),'DAILY_CHART_REJECTED')
               require(str(obj['output1'].get('stck_shrn_iscd','')).strip()==code,'DAILY_CHART_CODE_MISMATCH')
@@ -221,6 +225,20 @@ jobs:
                   except SafeError:pass
                   else:raise AssertionError('INVALID_DAILY_CHART_ACCEPTED')
               print('KIS_DAILY_CHART_SELF_TEST_PASS 3')
+              params=daily_chart_params('005930','20261215')
+              assert params=={'FID_COND_MRKT_DIV_CODE':'J','FID_INPUT_ISCD':'005930','FID_INPUT_DATE_1':'20261215','FID_INPUT_DATE_2':'20261215','FID_PERIOD_DIV_CODE':'D','FID_ORG_ADJ_PRC':'1'}
+              day='20261215';code='005930';market={code:{'BAS_DD':day,'TDD_CLSPRC':'1000'}}
+              p={'date':day,'market':'J','close':'1000','adjusted':False,'request_adjustment_code':'1','price_basis':'ORIGINAL'}
+              q={'observed_price':'999','observed_at_kst':'2026-12-15T17:00:00+09:00','daily_chart_probe':p}
+              data={'daily_chart_probe_adjustment_code':'1','daily_chart_probe_price_basis':'ORIGINAL','observations':{code:q}}
+              assert chart_probe_comparison(data,day,market)=={'stored_probes':1,'original_probe_comparable':1,'original_probe_matches_krx':1,'chart_matches_krx_quote_differs':1}
+              assert chart_probe_comparison({'observations':{code:q}},day,market)=={'stored_probes':1,'legacy_or_unverified_price_basis':1}
+              assert chart_probe_comparison(data,day,{code:{'BAS_DD':'20261214','TDD_CLSPRC':'1000'}})=={'stored_probes':1,'invalid_or_missing_krx_close':1}
+              for patch,expected in [({'observed_price':'1000'},'chart_and_quote_both_match_krx'),({'observed_at_kst':'2026-12-14T17:00:00+09:00'},'quote_date_invalid'),({'observed_price':'0'},'quote_missing_or_nonpositive')]:
+                  assert chart_probe_comparison({**data,'observations':{code:{**q,**patch}}},day,market)[expected]==1
+              assert chart_probe_comparison({**data,'observations':{code:{**q,'daily_chart_probe':{**p,'close':'998'}}}},day,market)['chart_and_quote_both_differ_krx']==1
+              assert chart_probe_comparison({**data,'observations':{code:{**q,'daily_chart_probe':{**p,'market':'NX'}}}},day,market)['invalid_probe']==1
+              print('KIS_ORIGINAL_CLOSE_COMPARISON_SELF_TEST_PASS 9')
 
           def due(last,now):
               d=max(BOOT,last)
@@ -249,6 +267,34 @@ jobs:
               idx={r['code']:r for r in rows};require(len(idx)==len(rows)==s['research_ab_rows'],'CANDIDATE_COUNT_MISMATCH')
               return idx,'RESEARCH_QUEUE_ONLY'
 
+          def chart_probe_comparison(data,ref,market_rows):
+              # Diagnostic only. Never treat historical mislabelled probes as original-price evidence.
+              counts=Counter()
+              for code,q in data['observations'].items():
+                  p=q.get('daily_chart_probe')
+                  if p is None:continue
+                  counts['stored_probes']+=1
+                  if not isinstance(p,dict) or p.get('date')!=ref or p.get('market')!='J':
+                      counts['invalid_probe']+=1;continue
+                  if not (data.get('daily_chart_probe_adjustment_code')=='1' and data.get('daily_chart_probe_price_basis')=='ORIGINAL' and p.get('request_adjustment_code')=='1' and p.get('price_basis')=='ORIGINAL' and p.get('adjusted') is False):
+                      counts['legacy_or_unverified_price_basis']+=1;continue
+                  chart=num(p.get('close')); m=market_rows.get(code)
+                  close=num(m.get('TDD_CLSPRC')) if m and m.get('BAS_DD')==ref else None
+                  if chart is None or chart<=0 or close is None or close<=0:
+                      counts['invalid_or_missing_krx_close']+=1;continue
+                  counts['original_probe_comparable']+=1
+                  counts['original_probe_matches_krx' if chart==close else 'original_probe_differs_krx']+=1
+                  quote=num(q.get('observed_price'))
+                  if quote is None or quote<=0:
+                      counts['quote_missing_or_nonpositive']+=1;continue
+                  try:
+                      t=dt.datetime.fromisoformat(q['observed_at_kst'])
+                      valid=t.tzinfo is not None and t.utcoffset()==dt.timedelta(hours=9) and t.strftime('%Y%m%d')==ref
+                  except (KeyError,ValueError,TypeError):valid=False
+                  if not valid:counts['quote_date_invalid']+=1;continue
+                  counts['chart_and_quote_both_match_krx' if chart==close and quote==close else 'chart_matches_krx_quote_differs' if chart==close else 'quote_matches_krx_chart_differs' if quote==close else 'chart_and_quote_both_differ_krx']+=1
+              return dict(counts)
+
           def verify_saved(ref,market_rows,candidates,candidate_state):
               p=STORE/'sessions'/ref/'observations.aes';legacy=p.with_name('observations.json')
               if not p.exists() and not legacy.exists():return 'NO_SAVED_SESSION'
@@ -265,8 +311,8 @@ jobs:
                   if code in candidates:
                       vals={k:r[k] for k in FIELDS};positive=all(num(vals[k]) is not None and num(vals[k])>0 for k in FIELDS)
                       out.append({'code':code,**vals,'sector_name_kis':sector,'observed_at_kst':r['observed_at_kst'],'price_matches_krx':equal,'state':'KIS_RESEARCH_REFERENCE_ONLY' if equal and positive else 'HOLD','official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'investment_authorized':False})
-              path=STORE/'comparison'/ref/(sha(source)[:16]+'_'+sha(UP/'data/latest.csv')[:16]+'_'+hashlib.sha256(payload(candidates)).hexdigest()[:16]+'_sector_v2.json')
-              result={'state':'KIS_BROKER_COMPARISON','krx_reference_date':ref,'observation_session':ref,'observations':len(data['observations']),'candidate_state':candidate_state,'candidate_count':len(candidates),'candidate_matches':len(out),'counts':dict(counts),'sector_rows':sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'sector_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
+              path=STORE/'comparison'/ref/(sha(source)[:16]+'_'+sha(UP/'data/latest.csv')[:16]+'_'+hashlib.sha256(payload(candidates)).hexdigest()[:16]+'_sector_v3.json')
+              result={'state':'KIS_BROKER_COMPARISON','krx_reference_date':ref,'observation_session':ref,'observations':len(data['observations']),'candidate_state':candidate_state,'candidate_count':len(candidates),'candidate_matches':len(out),'counts':dict(counts),'daily_chart_probe_comparison':chart_probe_comparison(data,ref,market_rows),'daily_chart_probe_diagnostic_only':True,'sector_rows':sum(sector_counts.values()),'sector_groups':len(sector_counts),'sector_source':'KIS_BROKER_BSTP_KOR_ISNM','official_krx_per_pbr_verified':False,'ratio_effective_date_verified':False,'sector_date_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
               # Public metadata only. Detailed comparison values are not included in the public JSON.
               # The encrypted session itself preserves all per-security inputs for a later reviewed adapter.
               write(path,result,immutable=True);persist([path],'KIS: archive broker close and sector coverage comparison',ref,ref,'kis-compare');return 'COMPARED'
@@ -469,9 +515,9 @@ jobs:
                       if time.monotonic()+20>=deadline:break
                       time.sleep(MIN_INTERVAL);probe_requests+=1
                       try:
-                          obj=api('/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice',probe_headers,params={'FID_COND_MRKT_DIV_CODE':'J','FID_INPUT_ISCD':code,'FID_INPUT_DATE_1':day,'FID_INPUT_DATE_2':day,'FID_PERIOD_DIV_CODE':'D','FID_ORG_ADJ_PRC':'0'})
+                          obj=api('/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice',probe_headers,params=daily_chart_params(code,day))
                           price=daily_close(obj,code,day)
-                          observations[code]['daily_chart_probe']={'date':day,'close':price,'market':'J','adjusted':False,'official_krx_verified':False}
+                          observations[code]['daily_chart_probe']={'date':day,'close':price,'market':'J','adjusted':False,'request_adjustment_code':'1','price_basis':'ORIGINAL','official_krx_verified':False}
                           probe_counts['schema_valid']+=1
                           probe_counts['equals_observed_price' if num(price)==num(observations[code]['observed_price']) else 'differs_observed_price']+=1
                       except SafeError as exc:
@@ -484,7 +530,7 @@ jobs:
               # until independently reconciled with the official observation-day universe.
               if stale_scope:
                   report.update(scope_capture_state='STALE_VERIFIED_UNIVERSE_RESEARCH_ONLY',expected_previous_session=previous,reference_archive_sha256=sha(archived),scope_capture_complete=not stop and requests==len(rows)==len(observations))
-              report.update(daily_chart_probe_requests=probe_requests,daily_chart_probe_counts=dict(probe_counts),daily_chart_probe_only=True)
+              report.update(daily_chart_probe_requests=probe_requests,daily_chart_probe_counts=dict(probe_counts),daily_chart_probe_only=True,daily_chart_probe_adjustment_code='1',daily_chart_probe_price_basis='ORIGINAL')
               seal(out,{**report,'observations':observations},akey)
               status=out.with_name('status.json');write(status,{**report,'encrypted_observation_sha256':sha(out)},immutable=True)
               persist([out,status,LEDGER],'KIS: archive encrypted broker valuation and sector observation checkpoint',day,ref,'kis-session')
