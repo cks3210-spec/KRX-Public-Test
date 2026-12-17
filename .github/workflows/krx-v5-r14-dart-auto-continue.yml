@@ -110,11 +110,13 @@ jobs:
                   if not isinstance(result,dict): raise ValueError('BAD_API_RESPONSE')
                   return result
           
-          def scan_once(api,start,end,corp=None,order='date',direction='asc'):
+          def scan_once(api,start,end,corp=None,order='date',direction='asc',annual_only=False,ceiling=None):
               out={};expected=None;total_count=None;page=1
               while True:
                   params={'bgn_de':start,'end_de':end,'pblntf_ty':'A','last_reprt_at':'N','page_count':'100','page_no':str(page),'sort':order,'sort_mth':direction}
                   if corp: params['corp_code']=corp
+                  if annual_only: params['pblntf_detail_ty']='A001'
+                  if ceiling is not None and api.calls>=ceiling: raise RuntimeError('LIST_BUDGET_EXHAUSTED')
                   d=api.call('list.json',params)
                   status=str(d.get('status'))
                   if status=='013' and page==1: return {}
@@ -123,7 +125,9 @@ jobs:
                   if pages<1 or count<1 or not isinstance(rows,list) or not rows or len(rows)>100 or pages!=(count+99)//100: raise ValueError('BAD_LIST_PAGINATION')
                   if expected is not None and (pages!=expected or count!=total_count): raise ValueError('LIST_CHANGED_DURING_SCAN')
                   expected,total_count=pages,count
-                  if api.calls+pages-page>MAX_CALLS-(12 if corp else 2): raise RuntimeError('LIST_BUDGET_EXHAUSTED')
+                  limit=MAX_CALLS-(12 if corp else 2)
+                  if ceiling is not None: limit=min(limit,ceiling)
+                  if api.calls+pages-page>limit: raise RuntimeError('LIST_BUDGET_EXHAUSTED')
                   for r in rows:
                       rec=str(r.get('rcept_no',''));day=str(r.get('rcept_dt',''))
                       # Never advance the cursor on an invalid or incomplete page. Log only sanitized identifiers.
@@ -144,14 +148,14 @@ jobs:
               if len(out)!=total_count: raise ValueError('INCOMPLETE_FILING_LIST')
               return out
 
-          def scan(api,start,end,corp=None):
-              try:return scan_once(api,start,end,corp)
+          def scan(api,start,end,corp=None,annual_only=False,ceiling=None):
+              try:return scan_once(api,start,end,corp,annual_only=annual_only,ceiling=ceiling)
               except ValueError as exc:
                   # Pagination can repeat a receipt at a sort boundary. One alternative
                   # ordering only; never merge incomplete pages or skip conflicting rows.
                   if str(exc) not in ('DUPLICATE_IDENTICAL_FILING','DUPLICATE_CONFLICTING_FILING','LIST_CHANGED_DURING_SCAN','INCOMPLETE_FILING_LIST') or api.calls>=MAX_CALLS-2:raise
                   print('R14_LIST_RETRY_ALTERNATE_SORT',start,end,str(exc))
-                  return scan_once(api,start,end,corp,order='crp',direction='desc')
+                  return scan_once(api,start,end,corp,order='crp',direction='desc',annual_only=annual_only,ceiling=ceiling)
           
           def add_events(state,events,codes,mapping):
               for rec,r in sorted(events.items()):
@@ -306,6 +310,117 @@ jobs:
                   attempts[key]={'checked_market_date':day,'retry_after_market_date':ymd(date(day)+dt.timedelta(days=30)),'receipt_count':len(events),'complete':True}
               return queried,new
           
+          def annual_backfill_summary(state):
+              b=state.get('annual_backfill',{})
+              return {k:b[k] for k in ('year','state','start','cutoff','scanned_through','window_days','last_issue','merged_receipts','withdrawal_review_count','scope_codes_at_start') if k in b} | {'staged_receipts':len(b.get('events',{}))}
+
+          def annual_backfill(api,state,queue,day,codes,mapping):
+              # Separate historical cursor. The daily cursor and six-company fallback are unchanged.
+              # Stage only metadata, never infer financial values or archive hashes from a bulk list.
+              if not queue or state.get('scanned_through')!=day:return 0
+              year=int(day[:4])-1
+              b=state.get('annual_backfill')
+              if b is None or b.get('year')!=year:
+                  if b is not None and b.get('state')!='COMPLETE':
+                      print('R14_ANNUAL_BACKFILL_PREVIOUS_YEAR_UNFINISHED');return 0
+                  start=f'{year}1231'
+                  b={'schema':1,'year':year,'state':'COLLECTING','start':start,'cutoff':day,
+                     'scanned_through':ymd(date(start)-dt.timedelta(days=1)), 'window_days':28,
+                     'events':{},'scope_codes_at_start':len(queue),'last_issue':'',
+                     'scope':{c['code']:c['corp_code'] for c in queue}}
+                  state['annual_backfill']=b
+              if b.get('schema')!=1 or b.get('state') not in ('COLLECTING','COMPLETE') or not valid_filing_day(b.get('cutoff')) or not valid_filing_day(b.get('scanned_through')) or not valid_filing_day(b.get('start')) or b['start']!=f'{year}1231' or not ymd(date(b['start'])-dt.timedelta(days=1))<=b['scanned_through']<=b['cutoff']<=day or not isinstance(b.get('events'),dict) or not isinstance(b.get('scope'),dict):
+                  raise ValueError('INVALID_ANNUAL_BACKFILL_CHECKPOINT')
+              if b['state']=='COMPLETE':
+                  if b['scanned_through']!=b['cutoff'] or b['events']:raise ValueError('INVALID_ANNUAL_BACKFILL_COMPLETE')
+                  return 0
+              if type(b.get('window_days')) is not int or not 1<=b['window_days']<=28:raise ValueError('INVALID_ANNUAL_BACKFILL_WINDOW')
+              ceiling=MAX_CALLS-12 # Preserve budget for the existing exact-receipt financial retrieval.
+              cutoff=date(b['cutoff'])
+              while api.calls<ceiling and b['scanned_through']<b['cutoff']:
+                  start=date(b['scanned_through'])+dt.timedelta(days=1)
+                  end=min(cutoff,start+dt.timedelta(days=b['window_days']-1))
+                  try:
+                      events=scan(api,ymd(start),ymd(end),annual_only=True,ceiling=ceiling)
+                  except RuntimeError as exc:
+                      if str(exc)!='LIST_BUDGET_EXHAUSTED':raise
+                      b['last_issue']='LIST_BUDGET_EXHAUSTED'
+                      if start==end:break
+                      b['window_days']=max(1,(end-start).days//2+1)
+                      continue
+                  except ValueError as exc:
+                      b['last_issue']='LIST_VALIDATION_HOLD:'+str(exc)[:100];break
+                  staged={}
+                  for rec,r in events.items():
+                      code=str(r.get('stock_code','')).strip();corp=str(r.get('corp_code','')).strip()
+                      if not corp or b['scope'].get(code)!=corp or r.get('corp_cls') not in ('Y','K') or filing_period(r.get('report_nm'))!=(year,'annual'):continue
+                      # Keep amendments and withdrawal indicators, not only the first annual report.
+                      if rec in b['events'] and b['events'][rec]!=r:
+                          b['last_issue']='STAGED_RECEIPT_CONFLICT';return 0
+                      staged[rec]=r
+                  b['events'].update(staged);b['scanned_through']=ymd(end);b['last_issue']=''
+                  # Grow modestly, only after a fully validated date window.
+                  b['window_days']=min(28,b['window_days']*2)
+              if b['scanned_through']!=b['cutoff']:
+                  print('R14_ANNUAL_BACKFILL_CHECKPOINT',json.dumps(annual_backfill_summary(state)));return 0
+              # The ordinary daily scan covers subsequent dates. Merge all staged periods once,
+              # using the existing amendment ranking, while retaining existing exact archives.
+              current={c['code']:c['corp_code'] for c in queue}
+              allowed={c for c,corp in b['scope'].items() if current.get(c)==corp and mapping.get(c)==corp and c in codes}
+              withdrawn={str(r.get('stock_code','')).strip() for r in b['events'].values() if '철회' in str(r.get('report_nm','')) or '철' in str(r.get('rm',''))}
+              withdrawn.update(e.get('code') for e in state['receipts'].values() if e.get('code') in allowed and filing_period(e.get('title'))==(year,'annual') and ('철회' in str(e.get('title','')) or '철' in str(e.get('remark',''))))
+              safe={rec:r for rec,r in b['events'].items() if str(r.get('stock_code','')).strip() in allowed-withdrawn}
+              import copy
+              staged_state={'receipts':copy.deepcopy(state['receipts'])}
+              try:add_events(staged_state,safe,allowed-withdrawn,mapping)
+              except ValueError as exc:
+                  b['last_issue']='MERGE_HOLD:'+str(exc)[:100];return 0
+              merged=len(staged_state['receipts'])-len(state['receipts'])
+              state['receipts']=staged_state['receipts']
+              b.update(state='COMPLETE',events={},merged_receipts=merged,withdrawal_review_codes=sorted(allowed&withdrawn),withdrawal_review_count=len(allowed&withdrawn),last_issue='')
+              print('R14_ANNUAL_BACKFILL_COMPLETE',json.dumps(annual_backfill_summary(state)))
+              return merged
+
+          def annual_backfill_self_test():
+              # Synthetic API only: no network, credentials, repository writes, or financial data.
+              day='20260302'; code='000001';corp='12345678'; queue=[{'code':code,'corp_code':corp}];codes={code};mapping={code:corp}
+              def row(rec,title='사업보고서 (2025.12)',rm=''):
+                  return {'rcept_no':rec,'rcept_dt':rec[:8],'stock_code':code,'corp_code':corp,'corp_cls':'Y','report_nm':title,'rm':rm}
+              old=row('20260115000001');new=row('20260215000001','[기재정정]사업보고서 (2025.12)')
+              class Fake:
+                  def __init__(self,calls=0,rows=()):self.calls=calls;self.rows=list(rows);self.params=[]
+                  def call(self,endpoint,p):
+                      self.calls+=1;self.params.append(p); assert endpoint=='list.json'
+                      hits=[r for r in self.rows if p['bgn_de']<=r['rcept_dt']<=p['end_de']]
+                      if not hits:return {'status':'013'}
+                      return {'status':'000','total_page':1,'total_count':len(hits),'list':hits}
+              def initial():return {'receipts':{},'scanned_through':day}
+              state=initial();api=Fake(17,[old,new]);assert annual_backfill(api,state,queue,day,codes,mapping)==0
+              assert state['receipts']=={} and state['annual_backfill']['state']=='COLLECTING' and api.calls==18
+              first=state['annual_backfill']['scanned_through'];api=Fake(0,[old,new]);assert annual_backfill(api,state,queue,day,codes,mapping)==2
+              assert api.params[0]['bgn_de']==ymd(date(first)+dt.timedelta(days=1))
+              assert all(p['pblntf_detail_ty']=='A001' and p['last_reprt_at']=='N' and 'corp_code' not in p for p in api.params)
+              assert state['receipts'][old['rcept_no']]['state']=='SUPERSEDED_METADATA_ONLY' and state['receipts'][new['rcept_no']]['state']=='PENDING'
+              assert state['scanned_through']==day and state['annual_backfill']['events']=={}
+              api=Fake();assert annual_backfill(api,state,queue,day,codes,mapping)==0 and api.calls==0
+              state=initial();later=row('20260302000009','[기재정정]사업보고서 (2025.12)');add_events(state,{later['rcept_no']:later},codes,mapping)
+              state['receipts'][later['rcept_no']]['state']='ARCHIVED'; state['receipts'][later['rcept_no']]['sha256']='fixture'
+              annual_backfill(Fake(0,[old,new]),state,queue,day,codes,mapping)
+              assert state['receipts'][later['rcept_no']]['sha256']=='fixture' and state['receipts'][new['rcept_no']]['state']=='SUPERSEDED_METADATA_ONLY'
+              state=initial();withdrawn=row('20260216000001','[철회]사업보고서 (2025.12)','철')
+              annual_backfill(Fake(0,[old,withdrawn]),state,queue,day,codes,mapping)
+              assert state['receipts']=={} and state['annual_backfill']['withdrawal_review_codes']==[code]
+              state=initial();api=Fake();state['scanned_through']='20260301';assert annual_backfill(api,state,queue,day,codes,mapping)==0 and api.calls==0
+              class Invalid(Fake):
+                  def call(self,endpoint,p):self.calls+=1;return {'status':'000','total_page':1,'total_count':2,'list':[old]}
+              state=initial();annual_backfill(Invalid(),state,queue,day,codes,mapping)
+              assert state['receipts']=={} and state['annual_backfill']['scanned_through']=='20251230' and state['annual_backfill']['last_issue']
+              class Large(Fake):
+                  def call(self,endpoint,p):self.calls+=1;return {'status':'000','total_page':20,'total_count':2000,'list':[old]}
+              state=initial();api=Large(16);annual_backfill(api,state,queue,day,codes,mapping)
+              assert api.calls<=18 and state['annual_backfill']['scanned_through']=='20251230' and state['receipts']=={}
+              print('R14_ANNUAL_BACKFILL_SELF_TEST_PASS 8')
+
           def promotion_proof_reason(p,day,rows,run_id):
               # A prior public-data writer can advance the market date before this
               # promotion repairs the official ledger and financial date. In that
@@ -388,6 +503,7 @@ jobs:
                           raise
                       add_events(state,events,codes,mapping);new+=len(state['receipts'])-count
                       state['scanned_through']=ymd(day_to_scan);day_to_scan+=dt.timedelta(days=1)
+                  new+=annual_backfill(api,state,queue,day,codes,mapping)
                   candidate_queries,candidate_new=discover_candidates(api,state,queue,day,codes,mapping)
                   priority=candidate_priority(state,queue,day)
                   for rec,e in sorted(state['receipts'].items(),key=lambda kv:(priority.get(kv[0],len(queue)),kv[0])):
@@ -410,6 +526,7 @@ jobs:
               dump(STATE,state)
               if before!={str(p):sha(p) for p in protected}: raise ValueError('CANONICAL_FINANCIAL_DATA_CHANGED')
               report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='FULL_COMMON_STOCK_SCOPE_RECEIPT_RETRIEVAL_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),receipt_date_difference_rows=sum(bool(e.get('date_difference_review')) for e in state['receipts'].values()),candidate_list_errors=sum(a.get('complete') is False for a in state.get('candidate_list_attempts',{}).values()),error=error,bootstrap_days=BOOTSTRAP_DAYS)
+              report['annual_backfill']=annual_backfill_summary(state)
               dump(OUT/'status.json',report);dump(OUT/'state.json',state)
               dump(OUT/'candidate_receipt_review.json',{'market_date':day,'investment_decisions_authorized':False,'leads':[{'code':c['code'],'state':'ARCHIVE_INPUTS_PRESENT_REVIEW_ONLY' if candidate_ready(state,c,day) else 'HOLD_MISSING_RECEIPT_ARCHIVE'} for c in queue]})
               git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
@@ -425,9 +542,12 @@ jobs:
               if error: print('FILING_REFRESH_INCOMPLETE_RESEARCH_ONLY',type(error).__name__)
               # Checkpoint already persisted. Offline research may continue; missing inventory stays unverified.
           
-          if __name__=='__main__': main()
+          if __name__=='__main__':
+              if '--self-test' in sys.argv:annual_backfill_self_test()
+              else:main()
           PYTHON
           python -m py_compile /tmp/krx_filing_refresh.py
+          python /tmp/krx_filing_refresh.py --self-test
           python /tmp/krx_filing_refresh.py
       - name: Link validated filing archives to protected financial analysis
         run: |
@@ -580,6 +700,9 @@ jobs:
                   meta={'receipt':e['receipt'],'corp_code':corp,'year':year,'period':period,'filing_date':e['filing_date'],'available_not_before':event_rank(e)[0]}
                   if code not in codes or mapping.get(code)!=corp:
                       decisions[key]={**meta,'result':'HOLD_MARKET_OR_MAPPING'};continue
+                  backfill=state.get('annual_backfill',{})
+                  if backfill.get('state')=='COMPLETE' and year==backfill.get('year') and period=='annual' and code in backfill.get('withdrawal_review_codes',[]):
+                      decisions[key]={**meta,'result':'HOLD_ANNUAL_WITHDRAWAL_REVIEW'};continue
                   new,result=archived(e,m,refresh,day)
                   if new is None:
                       decisions[key]={**meta,'result':result};continue
