@@ -50,7 +50,26 @@ def weighted_label(value):
     return '가중평균' in n and ('보통주' in n or '유통주식' in n) and any(k in n for k in ('주식수','주식의수','보통주수'))
 
 
-def strict_xml(raw):
+def xml_failure_hint(text, exc):
+    # Aggregate hints only: do not expose document text, tags, identifiers or values.
+    if exc.code==7:return 'XML_HINT_CODE7_MISMATCHED_TAG'
+    if exc.code!=4:return None
+    if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]',text):
+        return 'XML_HINT_CODE4_FORBIDDEN_CHARACTER_PRESENT'
+    line,col=exc.position
+    start=0
+    for _ in range(max(0,line-1)):
+        pos=text.find('\n',start)
+        if pos<0:break
+        start=pos+1
+    pos=start+col
+    nearby=text[max(0,pos-32):pos+32]
+    if re.search(r'&(?![A-Za-z_:][\w.:-]*;|#[0-9]+;|#x[0-9a-fA-F]+;)',nearby):
+        return 'XML_HINT_CODE4_AMPERSAND_NEAR_ERROR'
+    return 'XML_HINT_CODE4_OTHER'
+
+
+def strict_xml(raw, failure_hints=None):
     # Never resolve external resources or expand custom entities.
     from defusedxml.common import DefusedXmlException
     from xml.etree.ElementTree import ParseError
@@ -58,7 +77,7 @@ def strict_xml(raw):
     try:return ET.fromstring(raw)
     except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
     except (ParseError, UnicodeError, LookupError, ValueError):pass
-    reasons=set()
+    reasons=set(); hints={}
     encodings=('utf-16',) if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else ('utf-8-sig','cp949','euc-kr')
     if raw.startswith(b'<\x00'): encodings=('utf-16-le',)
     elif raw.startswith(b'\x00<'): encodings=('utf-16-be',)
@@ -78,9 +97,14 @@ def strict_xml(raw):
         txt=re.sub(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|&[A-Za-z][A-Za-z0-9]+;',convert,txt,flags=re.S)
         try:return ET.fromstring(txt)
         except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
-        except ParseError as exc:reasons.add('XML_PARSE_CODE_'+str(exc.code))
+        except ParseError as exc:
+            reason='XML_PARSE_CODE_'+str(exc.code);reasons.add(reason)
+            if failure_hints is not None and reason not in hints:
+                hints[reason]=xml_failure_hint(txt,exc)
         except (UnicodeError,LookupError,ValueError):reasons.add('XML_ENCODING_ERROR')
-    raise ValueError(sorted(reasons)[0] if reasons else 'XML_ENCODING_ERROR')
+    reason=sorted(reasons)[0] if reasons else 'XML_ENCODING_ERROR'
+    if failure_hints is not None and hints.get(reason):failure_hints.append(hints[reason])
+    raise ValueError(reason)
 
 
 def row_candidates(root, filename, idx, rc, review_only=False):
@@ -112,6 +136,7 @@ def recover_row_fragments(raw, filename, rc):
     if len(text)>LIMIT:return []
     offsets=[0]
     offsets.extend(m.end() for m in re.finditer('\n',text))
+    close_tag=re.compile(r'</TR\s*>',re.I)
     class Rows(HTMLParser):
         def __init__(self):
             super().__init__(convert_charrefs=False);self.start=None;self.idx=0;self.found=[];self.nested=0;self.blocked=False
@@ -128,10 +153,10 @@ def recover_row_fragments(raw, filename, rc):
             if name!='tr' or self.start is None:return
             if self.nested:
                 self.nested-=1;return
-            pos=self.position();close=re.match(r'</TR\s*>',text[pos:],re.I);start=self.start;self.start=None
+            pos=self.position();close=close_tag.match(text,pos);start=self.start;self.start=None
             self.idx+=1
             if not close or pos-start>512*1024 or len(self.found)>=100:return
-            fragment=text[start:pos+close.end()]
+            fragment=text[start:close.end()]
             if not re.search(r'가중|weighted',fragment,re.I):return
             try:node=strict_xml(fragment.encode('utf-8'))
             except (ValueError,UnicodeError):return
@@ -159,9 +184,11 @@ def weighted_candidates(blob,rc):
             try:raw=z.read(f)
             except Exception:
                 parse_errors+=1;error_types['XML_READ_ERROR']+=1;continue
-            try:root=strict_xml(raw)
+            hints=[]
+            try:root=strict_xml(raw,hints)
             except ValueError as exc:
                 parse_errors+=1;reason=str(exc);error_types[reason]+=1
+                error_types.update(hints) # Separate diagnostic hints from parse error counts.
                 if reason in ('XML_PARSE_CODE_4','XML_PARSE_CODE_7'):
                     # Isolate strictly parseable original rows; never promote partial documents.
                     found=recover_row_fragments(raw,f.filename,rc)
@@ -304,9 +331,49 @@ def collect_task(client,task):
     r['document_sha256']=hashlib.sha256(raw).hexdigest();return r
 
 
+XML_FAILURE_STATES={'HOLD_XML_PARSE_INCOMPLETE','HOLD_DOCUMENT_PARSE_ERROR'}
+
+
+def retry_metadata(task,result,previous,day):
+    old=previous.get('result',{}) if isinstance(previous,dict) and previous.get('task')==task else {}
+    state=result['state']; old_hash=old.get('document_sha256','')
+    old_version=old.get('document_parser_version',old.get('parser_version',0))
+    old_doc_state=old.get('last_document_failure_state',old.get('last_failure_state',''))
+    metadata={'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':state,
+              'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),
+              'partial_review_rows':[],'document_sha256':''}
+    delay=7; repeated=False
+    digest=result.get('document_sha256','')
+    if task['kind']=='weighted' and state in XML_FAILURE_STATES and re.fullmatch(r'[0-9a-f]{64}',digest):
+        repeated=old_doc_state in XML_FAILURE_STATES and old_version==PARSER_VERSION and old_hash==digest
+        metadata.update(document_sha256=digest,document_parser_version=PARSER_VERSION,
+                        last_document_failure_state=state,
+                        partial_review_rows=result.get('rows',[])+result.get('fragment_review_rows',[]))
+        if repeated:
+            # Exact same failed response under same parser. Do not spend the same budget every week.
+            delay=28
+            if not metadata['partial_review_rows']:
+                metadata['partial_review_rows']=old.get('partial_review_rows',[])
+    elif task['kind']=='weighted' and old_doc_state in XML_FAILURE_STATES and re.fullmatch(r'[0-9a-f]{64}',old_hash):
+        # A later HTTP/API/ZIP failure does not erase previously collected review-only material.
+        metadata.update(document_sha256=old_hash,document_parser_version=old_version,
+                        last_document_failure_state=old_doc_state,
+                        partial_review_rows=old.get('partial_review_rows',[]),
+                        xml_error_types=old.get('xml_error_types',{}))
+    metadata['unchanged_invalid_document']=repeated
+    retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=delay)
+    return {'task':task,'result':metadata,'retry_after_market_date':retry.strftime('%Y%m%d')}
+
+
 def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
     counts=Counter();changed=metadata=0
-    for tid,task in sorted(tasks.items(),key=lambda item:(item[1]['kind']!='ending',item[0])):
+    def priority(item):
+        tid,task=item; prior=entries.get(tid,{})
+        prior=prior if isinstance(prior,dict) else {}
+        info=prior.get('result',{});info=info if isinstance(info,dict) else {}
+        known=prior.get('task')==task and info.get('last_document_failure_state',info.get('last_failure_state')) in XML_FAILURE_STATES
+        return (task['kind']!='ending',known,tid)
+    for tid,task in sorted(tasks.items(),key=priority):
         if reusable(entries.get(tid),task):counts['CACHE_REUSED']+=1;continue
         if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
@@ -323,10 +390,50 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
         if reusable(entry,task):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
-            retry=dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)
-            entries[tid]={'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':result['state'],'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),'partial_review_rows':(result.get('rows',[])+result.get('fragment_review_rows',[])) if result['state']=='HOLD_XML_PARSE_INCOMPLETE' else [],'document_sha256':result.get('document_sha256','')},'retry_after_market_date':retry.strftime('%Y%m%d')}
+            entries[tid]=retry_metadata(task,result,entries.get(tid),day)
+            if xml_diagnostics is not None and entries[tid]['result']['unchanged_invalid_document']:
+                xml_diagnostics['XML_UNCHANGED_INVALID_RESPONSE_DEFERRED_28D']+=1
             metadata+=1;save_cache(path,entries,key)
     return counts,changed,metadata
+
+
+def retry_diagnostic_self_test():
+    from tempfile import TemporaryDirectory
+    rc='20261113000001'
+    task={'code':'000001','corp_code':'12345678','fs_div':'CFS','receipt':rc,'year':'2026','period':'q3','kind':'weighted'}
+    row='<TR><TD>가중평균 유통보통주식의 수</TD><TD>1,000</TD></TR>'
+    def doc(xml):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:z.writestr('fixture.xml',xml.encode('utf-8'))
+        return buf.getvalue()
+    def collect(blob):
+        out=weighted_candidates(blob,rc);out['document_sha256']=hashlib.sha256(blob).hexdigest();return out
+    broken=doc('<DOC>\x01'+row+'</DOC>');result=collect(broken)
+    assert result['state']=='HOLD_XML_PARSE_INCOMPLETE' and result['xml_error_types']['XML_HINT_CODE4_FORBIDDEN_CHARACTER_PRESENT']==1
+    assert result['fragment_review_rows'][0]['numeric_cells'][0]['value']==1000
+    assert collect(doc('<DOC><BAD></OTHER>'+row+'</DOC>'))['xml_error_types']['XML_HINT_CODE7_MISMATCHED_TAG']==1
+    assert collect(doc('<DOC>A & B'+row+'</DOC>'))['xml_error_types']['XML_HINT_CODE4_AMPERSAND_NEAR_ERROR']==1
+    good=collect(doc('<DOC>'+row+'</DOC>'));assert reusable({'task':task,'result':good},task)
+    first=retry_metadata(task,result,None,'20261216');assert first['retry_after_market_date']=='20261223' and not first['result']['unchanged_invalid_document']
+    # Simulate an actual legacy v5 entry lacking new metadata fields.
+    legacy={'task':task,'result':{k:v for k,v in first['result'].items() if k not in ('document_parser_version','last_document_failure_state','unchanged_invalid_document')}}
+    repeat=retry_metadata(task,result,legacy,'20261223');assert repeat['retry_after_market_date']=='20270120' and repeat['result']['unchanged_invalid_document']
+    assert cooldown(repeat,task,'20270119') and not cooldown(repeat,task,'20270120')
+    assert not reusable(repeat,task)
+    transient=retry_metadata(task,{'state':'HOLD_REQUEST_FAILED'},legacy,'20261223')
+    assert transient['result']['partial_review_rows']==legacy['result']['partial_review_rows'] and transient['result']['document_sha256']==result['document_sha256'] and transient['result']['last_failure_state']=='HOLD_REQUEST_FAILED'
+    new=retry_metadata(task,collect(doc('<DOC><A></B>'+row+'</DOC>')),legacy,'20261223');assert new['retry_after_market_date']=='20261230' and not new['result']['unchanged_invalid_document']
+    other={**task,'receipt':'20261114000001'}
+    assert retry_metadata(other,{'state':'HOLD_REQUEST_FAILED'},legacy,'20261223')['result']['partial_review_rows']==[]
+    class Fake:
+        def __init__(self):self.calls=0;self.limit=1;self.stop=False;self.deadline=time.monotonic()+20;self.receipts=[]
+        def get(self,endpoint,params):self.calls+=1;self.receipts.append(params['rcept_no']);return broken
+        def observe(self,state):pass
+    with TemporaryDirectory() as d:
+        p=Path(d)/'cache.aes';entries={'a':legacy};client=Fake()
+        counts,changed,metadata=run_collection({'a':task,'z':other},entries,client,p,'01'*32,'20261223',Counter())
+        assert client.receipts==[other['receipt']] and changed==0 and metadata==1 and counts['PENDING_BUDGET_OR_STOP']==1
+    print('SHARE_RETRY_DIAGNOSTIC_SELF_TEST_PASS')
 
 
 def self_test():
@@ -422,6 +529,7 @@ def self_test():
     except ValueError:pass
     else:raise AssertionError('UNBOUNDED_DURATION_ACCEPTED')
     print('SHARE_COLLECTION_WINDOW_SELF_TEST_PASS 7')
+    retry_diagnostic_self_test()
 
 
 def main():
