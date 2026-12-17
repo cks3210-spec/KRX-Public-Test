@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
   "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261215",
-  "expected_market_date": "20261215",
-  "evaluation_date_kst": "20261216",
-  "generated_kst": "2026-12-16T20:16:25.874736+09:00",
-  "source_commit": "cae09075143004cf6372a3ce0e14afe8a1070532",
-  "run_id": "49783793514",
+  "market_date": "20261216",
+  "expected_market_date": "20261216",
+  "evaluation_date_kst": "20261217",
+  "generated_kst": "2026-12-17T12:33:58.126542+09:00",
+  "source_commit": "8ba4e41d462398e63791114eaef6945262e83d20",
+  "run_id": "49968643107",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -21,28 +21,28 @@
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
   ],
-  "full_research_run_id": "49783620743",
-  "full_research_status_sha256": "f65f8e90c1061976210f6da056df70b8be54ac84a908ac3ba08724749bc60a2a",
+  "full_research_run_id": "49933024107",
+  "full_research_status_sha256": "d6be54680c320422af3908590f268c6d075b5f4f318d1582c72a126f04357d2d",
   "market_rows": 2771,
   "research_grade_counts": {
     "B": 14,
-    "A": 8
+    "A": 9
   },
   "same_date_complete_kis": true,
   "share_evidence": {
-    "planned_tasks": 216,
-    "cached_tasks": 18,
-    "pending_tasks": 198,
-    "cached_positive_evidence_tasks": 17,
+    "planned_tasks": 240,
+    "cached_tasks": 19,
+    "pending_tasks": 221,
+    "cached_positive_evidence_tasks": 18,
     "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 74,
+    "retry_cooldown_tasks": 221,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 52,
-      "EXCLUDED_MARKET_CAP": 1446,
+      "SHARE_EVIDENCE_PLANNED": 58,
+      "EXCLUDED_MARKET_CAP": 1452,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 56,
       "HOLD_DISCLOSURE_OR_IDENTITY": 27,
-      "HOLD_FILING_RECEIPT_MISSING": 1174,
+      "HOLD_FILING_RECEIPT_MISSING": 1162,
       "HOLD_CLASS_EVIDENCE_MISSING": 1,
       "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 4,
       "HOLD_CORP_OR_BASIS_MISSING": 11
