@@ -230,20 +230,34 @@ jobs:
                       raise ValueError('KRX_API_KEY_MISSING')
                   endpoints={'KOSPI':'stk_bydd_trd','KOSDAQ':'ksq_bydd_trd'}
 
+                  class NoRedirect(urllib.request.HTTPRedirectHandler):
+                      def redirect_request(self, req, fp, code, msg, headers, newurl):
+                          return None
+                  opener=urllib.request.build_opener(NoRedirect())
                   def fetch_entries(url, market):
                       # A single budget for empty responses AND transient network errors.
                       # Never retry malformed schema, invalid dates or authentication errors.
-                      retryable_http={429,500,502,503,504};failures=[]
+                      retryable_http={404,429,500,502,503,504};failures=[]
                       for attempt in range(1,4):
                           report['request_attempts'][market]=attempt
                           report['api_calls']+=1
                           req=urllib.request.Request(url+'?'+urllib.parse.urlencode({'basDd':target}),headers={'AUTH_KEY':key,'Accept':'application/json','User-Agent':'KRX-v5-official-research/1.4'})
                           try:
-                              with urllib.request.urlopen(req,timeout=30) as response:raw=response.read()
+                              timeout=(30,45,60)[attempt-1]
+                              started=time.monotonic()
+                              trace={'attempt':attempt,'timeout_seconds':timeout,'phase':'open'}
+                              report.setdefault('request_trace',{}).setdefault(market,[]).append(trace)
+                              with opener.open(req,timeout=timeout) as response:
+                                  trace.update(phase='read',http_status=response.status)
+                                  raw=response.read()
+                                  trace.update(phase='received',bytes_received=len(raw))
                           except urllib.error.HTTPError as exc:
+                              trace.update(http_status=exc.code,error='HTTP_'+str(exc.code))
+                              exc.close()
                               if exc.code not in retryable_http:raise ValueError('KRX_HTTP_NONRETRYABLE_'+str(exc.code)) from exc
                               failures.append('HTTP_'+str(exc.code))
                           except (TimeoutError,urllib.error.URLError,ConnectionError,OSError) as exc:
+                              trace['error']=type(getattr(exc,'reason',exc)).__name__
                               failures.append(type(exc).__name__)
                           else:
                               payload=json.loads(raw)
@@ -254,7 +268,12 @@ jobs:
                                   if failures:report['transient_request_errors'][market]=failures
                                   return raw,entries
                               failures.append('EMPTY_DATE')
+                          finally:
+                              trace['elapsed_seconds']=round(time.monotonic()-started,2)
                           report['transient_request_errors'][market]=failures.copy()
+                          # Only one retry for a 404 on the two known endpoints.
+                          if failures.count('HTTP_404')>=2 or (attempt==3 and failures[-1]=='HTTP_404'):
+                              raise RuntimeError('KRX_HTTP_404_UNRESOLVED_'+market)
                           if attempt<3:
                               print('KRX_RETRY',market,target,attempt,failures[-1],flush=True)
                               time.sleep(60)
@@ -309,6 +328,9 @@ jobs:
                       report['reason']='Official data not published for requested session'
                       save();print(json.dumps(report,ensure_ascii=False));raise SystemExit(1)
                   if issues or len(counts)!=2 or len(all_rows)<2000:
+                      if any('KRX_HTTP_404_UNRESOLVED' in str(e) for e in issues.values()):
+                          report.update(state='BLOCKED_KRX_HTTP_404',reason='HTTP 404 unresolved; inspect request_trace before retrying')
+                          save();print(json.dumps(report,ensure_ascii=False));raise SystemExit(1)
                       if any('KRX_NETWORK_RETRIES_EXHAUSTED' in str(e) for e in issues.values()):
                           report['state']='BLOCKED_KRX_NETWORK_RETRIES_EXHAUSTED'
                           report['reason']='Transient KRX API errors exceeded 3 attempts'
