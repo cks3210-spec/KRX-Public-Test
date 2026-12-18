@@ -1,0 +1,248 @@
+name: KRX v5 Public Data Market Recovery
+'on':
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'self-test = offline only; verify = exact session public data API'
+        required: true
+        type: choice
+        default: self-test
+        options: [self-test, verify]
+      target_date:
+        description: 'Past KRX session YYYYMMDD; blank = previous session'
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: krx-v5-public-data-market-recovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install exchange calendar
+        run: python -m pip install --disable-pip-version-check 'exchange-calendars>=4.5,<5'
+      - name: Verify alternative official-source coverage without promoting data
+        env:
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          MODE: ${{ inputs.mode }}
+          TARGET_DATE: ${{ inputs.target_date }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/krx_v5_public_recovery.py <<'PYCODE'
+          import csv, datetime as dt, hashlib, json, os, pathlib, re, time
+          import urllib.parse, urllib.request, urllib.error
+          from collections import Counter
+          from zoneinfo import ZoneInfo
+          SOURCE = 'FSC_PUBLIC_DATA_PORTAL_KRX'
+          URL = 'https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo'
+          OUT = pathlib.Path('public_data_market_recovery')
+          NOW = dt.datetime.now(ZoneInfo('Asia/Seoul'))
+          REPORT = dict(state='INIT', source=SOURCE, source_url=URL,
+                        checked_kst=NOW.isoformat(), api_calls=0,
+                        production_data_modified=False, official_per_pbr_verified=False,
+                        ready_for_production_promotion=False, investment_decisions_authorized=False,
+                        final_buy_signals=0, page_hashes=[])
+          MARKETS = ('KOSPI', 'KOSDAQ')
+          MAX_PAGES = 10
+          PAGE_SIZE = 1000
+          def need(condition, reason):
+              if not condition:
+                  raise ValueError(reason)
+          def integer(value, field):
+              raw = str(value).strip().replace(',', '')
+              need(re.fullmatch(r'[0-9]+', raw), 'INVALID_' + field)
+              return int(raw)
+          def parse(raw, requested_page):
+              p = json.loads(raw)
+              block = p.get('response', {})
+              header = block.get('header', {})
+              need(str(header.get('resultCode', '')) in ('00', '0'), 'PUBLIC_DATA_SERVICE_ERROR')
+              body = block.get('body', {})
+              n = integer(body.get('totalCount'), 'TOTAL_COUNT')
+              page = integer(body.get('pageNo'), 'PAGE_NO')
+              size = integer(body.get('numOfRows'), 'PAGE_SIZE')
+              need(page == requested_page and 0 < size <= PAGE_SIZE, 'INVALID_PAGE_METADATA')
+              items = body.get('items')
+              if n == 0:
+                  need(items in (None, '', [], {}) or items == {'item': []}, 'ZERO_TOTAL_WITH_ROWS')
+                  return n, size, []
+              need(isinstance(items, dict), 'INVALID_ITEMS')
+              rows = items.get('item')
+              if isinstance(rows, dict):
+                  rows = [rows]
+              need(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), 'INVALID_ITEM_LIST')
+              need(len(rows) == min(size, max(0, n - (page-1)*size)), 'PAGE_ROW_COUNT_MISMATCH')
+              return n, size, rows
+          def normalize(items, target):
+              result = {}
+              for r in items:
+                  need(str(r.get('basDt', '')) == target, 'SOURCE_DATE_MISMATCH')
+                  market = str(r.get('mrktCtg') or r.get('mrktCls') or '').strip().upper()
+                  need(bool(market), 'MISSING_MARKET')
+                  if market == 'KONEX':
+                      continue
+                  need(market in MARKETS, 'UNEXPECTED_MARKET')
+                  code = str(r.get('srtnCd', '')).strip().upper()
+                  name = str(r.get('itmsNm', '')).strip()
+                  need(re.fullmatch('[0-9A-Z]{6}', code) and name, 'INVALID_SECURITY')
+                  values = {k: integer(r.get(v), k) for k,v in
+                            [('TDD_CLSPRC','clpr'),('ACC_TRDVOL','trqu'),('MKTCAP','mrktTotAmt')]}
+                  need(values['TDD_CLSPRC'] > 0 and values['MKTCAP'] > 0, 'NONPOSITIVE_PRICE_CAP')
+                  key = (market, code)
+                  need(key not in result, 'DUPLICATE_SECURITY')
+                  result[key] = dict(BAS_DD=target, MARKET=market, ISU_CD=code, ISU_NM=name, **values)
+              return result
+          def check_coverage(rows, baseline):
+              counts = Counter(k[0] for k in rows)
+              need(counts['KOSPI'] >= 500 and counts['KOSDAQ'] >= 1000 and len(rows) >= 2000, 'INCOMPLETE_MARKET')
+              for market in MARKETS:
+                  need(counts[market] >= baseline[market]*0.8, 'MARKET_COVERAGE_SHRINKAGE_'+market)
+              return dict(counts)
+          def fetch(page, target, key):
+              q = urllib.parse.urlencode(dict(serviceKey=urllib.parse.unquote(key),
+                   numOfRows=PAGE_SIZE, pageNo=page, resultType='json', basDt=target))
+              for attempt in range(1,4):
+                  REPORT['api_calls'] += 1
+                  try:
+                      req = urllib.request.Request(URL+'?'+q, headers={'Accept':'application/json'})
+                      with urllib.request.urlopen(req, timeout=30) as response:
+                          raw = response.read(25_000_001)
+                      need(len(raw) <= 25_000_000, 'OVERSIZED_RESPONSE')
+                      return raw
+                  except urllib.error.HTTPError as exc:
+                      if exc.code not in (429,500,502,503,504):
+                          raise ValueError('HTTP_'+str(exc.code)) from None
+                      reason = 'HTTP_'+str(exc.code)
+                  except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                      reason = type(exc).__name__
+                  if attempt < 3:
+                      time.sleep(60)
+              raise ValueError('NETWORK_RETRIES_EXHAUSTED_'+reason)
+          def run():
+              import exchange_calendars as xcals
+              cal = xcals.get_calendar('XKRX')
+              today = NOW.date().isoformat()
+              requested = os.environ.get('TARGET_DATE', '').strip()
+              if not requested and not cal.is_session(today):
+                  REPORT.update(state='SKIPPED_KRX_CLOSED')
+                  return
+              if requested:
+                  need(re.fullmatch(r'\d{8}', requested), 'INVALID_TARGET_DATE')
+                  iso = dt.datetime.strptime(requested, '%Y%m%d').date().isoformat()
+                  need(iso < today and cal.is_session(iso), 'TARGET_NOT_PAST_TRADING_SESSION')
+                  target = requested
+              else:
+                  iso = cal.previous_session(today).date().isoformat()
+                  target = iso.replace('-', '')
+              REPORT['target_market_date'] = target
+              available = cal.next_session(iso).date()
+              if NOW.date() < available or (NOW.date() == available and NOW.hour < 13):
+                  REPORT.update(state='WAIT_FOR_PUBLIC_DATA_1300_KST')
+                  return
+              key = os.environ.get('PUBLIC_DATA_API_KEY', '').strip()
+              if not key:
+                  REPORT.update(state='BLOCKED_PUBLIC_DATA_API_KEY_MISSING')
+                  return
+              with open('data/latest.csv', encoding='utf-8-sig', newline='') as f:
+                  old = list(csv.DictReader(f))
+              dates = {r['BAS_DD'] for r in old}
+              need(len(dates)==1 and len(old)>=2000, 'INVALID_BASELINE')
+              baseline = Counter(r['MARKET'] for r in old)
+              REPORT.update(baseline_market_date=next(iter(dates)), baseline_counts=dict(baseline))
+              items = []
+              total = size = None
+              for page in range(1, MAX_PAGES+1):
+                  raw = fetch(page, target, key)
+                  n, s, rows = parse(raw, page)
+                  REPORT['page_hashes'].append(dict(page=page, sha256=hashlib.sha256(raw).hexdigest(), rows=len(rows)))
+                  if total is None:
+                      total, size = n, s
+                      if total == 0:
+                          REPORT.update(state='PUBLIC_DATA_NOT_AVAILABLE_FOR_DATE')
+                          return
+                      need(total <= MAX_PAGES*size, 'PAGINATION_BUDGET_EXCEEDED')
+                  else:
+                      need((n,s)==(total,size), 'PAGINATION_CHANGED')
+                  items.extend(rows)
+                  if len(items)==total:
+                      break
+              need(total is not None and len(items)==total, 'INCOMPLETE_PAGINATION')
+              rows = normalize(items, target)
+              counts = check_coverage(rows, baseline)
+              old_map = {(r['MARKET'],r['ISU_CD']): r for r in old if r['MARKET'] in MARKETS}
+              same_date = REPORT['baseline_market_date']==target
+              comparison = None
+              if same_date:
+                  def signature(r):
+                      return tuple(integer(r[col],col) for col in ('TDD_CLSPRC','ACC_TRDVOL','MKTCAP'))
+                  joined = set(rows)&set(old_map)
+                  comparison = dict(joined=len(joined), missing=len(set(old_map)-set(rows)),
+                                    extra=len(set(rows)-set(old_map)),
+                                    exact_numeric_matches=sum(signature(rows[k])==signature(old_map[k]) for k in joined))
+              REPORT.update(state='VERIFIED_PUBLIC_DATA_COVERAGE_REVIEW_ONLY', market_date=target,
+                            source_total_count=total, records_fetched=len(rows), market_counts=counts,
+                            same_date_comparison=comparison,
+                            note='Official alternative source; no raw data published. Production promotion requires separate provenance review.')
+          def self_test():
+              target='20261217'
+              row=dict(basDt=target, mrktCtg='KOSPI', srtnCd='005930', itmsNm='삼성전자',
+                       clpr='70000', trqu='123', mrktTotAmt='400000000000000')
+              def sample(items, total=1, page=1, size=1000, result='00'):
+                  return json.dumps(dict(response=dict(header=dict(resultCode=result),
+                         body=dict(totalCount=total,pageNo=page,numOfRows=size,items=dict(item=items))))).encode()
+              def reject(fn, error):
+                  try: fn()
+                  except ValueError as e:
+                      need(str(e)==error, 'WRONG_TEST_ERROR')
+                  else: raise AssertionError('EXPECTED_TEST_FAILURE')
+              need(parse(sample([row]),1)[2]==[row], 'TEST_PARSE')
+              need(parse(sample(row),1)[2]==[row], 'TEST_SINGLE_ITEM')
+              need(parse(sample([],0),1)[2]==[], 'TEST_EMPTY')
+              reject(lambda:parse(sample([],1),1),'PAGE_ROW_COUNT_MISMATCH')
+              reject(lambda:parse(sample([row],result='30'),1),'PUBLIC_DATA_SERVICE_ERROR')
+              reject(lambda:parse(sample([row],page=2),1),'INVALID_PAGE_METADATA')
+              need(normalize([row],target)[('KOSPI','005930')]['TDD_CLSPRC']==70000,'TEST_NORMALIZE')
+              reject(lambda:normalize([row,row],target),'DUPLICATE_SECURITY')
+              reject(lambda:normalize([dict(row,basDt='20261216')],target),'SOURCE_DATE_MISMATCH')
+              reject(lambda:normalize([dict(row,clpr='-')],target),'INVALID_TDD_CLSPRC')
+              reject(lambda:normalize([dict(row,mrktCtg='UNKNOWN')],target),'UNEXPECTED_MARKET')
+              reject(lambda:normalize([dict(row,srtnCd='123456789')],target),'INVALID_SECURITY')
+              need(normalize([dict(row,mrktCtg='KONEX')],target)=={},'TEST_KONEX_EXCLUSION')
+              reject(lambda:check_coverage(normalize([row],target),Counter(KOSPI=900,KOSDAQ=1800)),'INCOMPLETE_MARKET')
+              simulated={(m,str(i).zfill(6)):{} for m,n in [('KOSPI',930),('KOSDAQ',1840)] for i in range(n)}
+              need(check_coverage(simulated,Counter(KOSPI=930,KOSDAQ=1840))=={'KOSPI':930,'KOSDAQ':1840},'TEST_FULL_MARKET')
+              REPORT.update(state='SELF_TEST_PASSED', tests_passed=15)
+          if __name__ == '__main__':
+              OUT.mkdir(exist_ok=True)
+              try:
+                  self_test() if os.getenv('MODE','self-test')=='self-test' else run()
+              except Exception as exc:
+                  # Never log request URLs containing secrets, raw responses or external error text.
+                  REPORT.update(state='BLOCKED_PUBLIC_DATA_VALIDATION',
+                                error_type=type(exc).__name__,
+                                reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z0-9_]+',str(exc)) else 'REVIEW_REQUIRED')
+              finally:
+                  (OUT/'status.json').write_text(json.dumps(REPORT,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+                  print(json.dumps(REPORT,ensure_ascii=False),flush=True)
+              if REPORT['state'].startswith('BLOCKED'):
+                  raise SystemExit(1)
+          PYCODE
+          python /tmp/krx_v5_public_recovery.py
+      - name: Save public data coverage status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: krx-v5-public-data-market-recovery-status
+          path: public_data_market_recovery/status.json
+          if-no-files-found: error
+          retention-days: 30
