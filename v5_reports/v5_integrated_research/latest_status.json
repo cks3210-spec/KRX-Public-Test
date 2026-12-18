@@ -9,7 +9,7 @@
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
   "investment_decisions_authorized": false,
-  "market_date": "20261216",
+  "market_date": "20261217",
   "market_provenance": "EXACT_LATEST_HASH",
   "market_rows": 2771,
   "notes": [
@@ -20,13 +20,13 @@
   "official_krx_per_pbr_verified": false,
   "research_reference_rows": 0,
   "share_class_verified": false,
-  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261216/579adb4791e5864ba45871c4b62fb78ece592609e20702c6098a07a8c5f5aa71/research.json",
-  "snapshot_sha256": "579adb4791e5864ba45871c4b62fb78ece592609e20702c6098a07a8c5f5aa71",
+  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261217/bdb5de977337c80f91deab3f90714ee990274cf3176b750ec647dc4bc53b14ec/research.json",
+  "snapshot_sha256": "bdb5de977337c80f91deab3f90714ee990274cf3176b750ec647dc4bc53b14ec",
   "source_sha256": {
-    "data/latest.csv": "76deb4ada6de3c15431cc70ffda32d56e908490daa990a636cffb53bb7a84df6",
-    "data/summary.json": "39edfa50cdf371999235927bde079e36527d911dbeab0af3d7764bafbb2afae3",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/20261216/b9e3af4cfe403debbceed2465b755b448081fe0db0a349c13bda305066f3f7bb/official_ratio_review_queue.csv": "c2e96f39baab4cc14c1ed3bb8bda6892f44b851c973f19f682c3fbdc5d64392a",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "70508c4fb6d4372e6250ebe0b6b839f3e336e72e70f1c99c4adbbf32122f9841",
+    "data/latest.csv": "1a67f059c8dbcc2814f2d59d6e8cec00fb921d2ffcc19f548f5bb072ff426668",
+    "data/summary.json": "4334d2828a1de605d05320f606d09f49de54de439619fc7ae72d99073f3f4d54",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/20261217/d2e48394e80d8766847251b872153d30b2a0799c0ef4b5a872004080321dc06c/official_ratio_review_queue.csv": "24e04a92c56ee397576915efd85ecd2ac02d07a7621872966e30028cf7f02c1f",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "f70f94d1adc69f0f909f6a9cd50e58df4136fec3c0e4d3915ed8ab1de6af6cbe",
     "scripts/krx_v5_r14_grade_engine.py": "d56d5c6ae152d085b34e51d1d417a59adce322f548cb75a8e8144aaf14bd3afa"
   },
   "state": "STAGE5_RESEARCH_INTEGRATED",
