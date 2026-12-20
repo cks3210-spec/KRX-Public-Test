@@ -1,0 +1,67 @@
+{
+  "api_calls": 0,
+  "filing_inventory_complete": true,
+  "filing_refresh_error": false,
+  "filing_scanned_through": "20261218",
+  "final_buy_signals": 0,
+  "financial_disclosure_asof_verified": false,
+  "grade_counts": {
+    "A": 9,
+    "B": 15
+  },
+  "held_by_reason": {
+    "BELOW_B": 12,
+    "EXISTING_CORRECTION_EXCLUSION": 5,
+    "IDENTITY_REVIEW": 25,
+    "INSUFFICIENT_EQUITY_OR_PROFIT": 1,
+    "MARKET_CAP_GATE": 1367,
+    "MISSING_RECEIPT_BOUND_CUMULATIVE_TTM": 1227,
+    "MISSING_REQUIRED_ACCOUNTS": 1,
+    "NON_POSITIVE_EARNINGS": 9
+  },
+  "hold_path": "data/v5_financial_m/filing_refresh/candidate_regrade/20261218/772d3da32249982a87e6e6ea5ffd6bfbcff421c92c8e76d2c335c8f95ab14885/held_reasons.json",
+  "hold_sha256": "72415f55d46d90f51dfc7a7ab126956ab97c291de95897c050b6ac6f3fb5ef3e",
+  "investment_decisions_authorized": false,
+  "market_date": "20261218",
+  "market_rows": 2772,
+  "new_research_ab_rows": 20,
+  "notes": [
+    "A/B research only, latest known receipt-bound values, not independently verified point-in-time filing values.",
+    "No legacy TTM, no official ratios, no buy prices. Existing grade engine owner-equity leverage is not total-equity debt ratio.",
+    "Empty queue is valid when no candidates satisfy evidence requirements."
+  ],
+  "numeric_market_rows": 2671,
+  "official_per_pbr_verified": false,
+  "queue_path": "data/v5_financial_m/filing_refresh/candidate_regrade/20261218/772d3da32249982a87e6e6ea5ffd6bfbcff421c92c8e76d2c335c8f95ab14885/official_ratio_review_queue.csv",
+  "queue_sha256": "2554bb4b5448d794a9f973b38fa0fa098a29f80cc58dbd3054164c8fb6ba0f45",
+  "research_ab_rows": 24,
+  "shadow_grade_counts_v2": {
+    "A": 6,
+    "B": 7
+  },
+  "shadow_model_v2_scope": "EXISTING_RESEARCH_AB_ONLY_NOT_FINAL",
+  "shadow_state_counts_v2": {
+    "HOLD_MISSING_GROWTH": 3,
+    "REVIEW_LATEST_GROWTH_DECLINE_OR_FLAT": 8,
+    "SHADOW_RESEARCH_ONLY": 13
+  },
+  "share_class_verified": false,
+  "source_sha256": {
+    "data/latest.csv": "1bed7ca3911a5e6933a6eeb5576f00bfc434d5ca268f10ae0afd7e5d61bcc38c",
+    "data/summary.json": "0d983a32f82dd5fbfc8106ebc7e782a447599da25f3d5ba32741d3a544fb36fc",
+    "data/v5_financial_m/corp_map.json": "22840d53a466c66e1f2e978ee4698b3e941f2d913632ff81bc562b902221c22d",
+    "data/v5_financial_m/dart_financial_cache.json": "6090e1e58c86639df2dca561f32fbd56a8f5371208a543c55128aa95625f0504",
+    "data/v5_financial_m/filing_refresh/analysis_link.json": "af5e942de007f389ce376e4c202e52e9ca43e161e31b1209cfc310f1c5f33c26",
+    "data/v5_financial_m/filing_refresh/metrics/20261218/1d58e1237d3c27ae6893bd3ecc634539ff62103640e802f5f5921092d34a5369/financial_metrics.csv": "d128581a4a48cd1e22b723b5e879fdcff8a5717bb1e6b8bfc54feb535a08cd4d",
+    "data/v5_financial_m/filing_refresh/metrics/latest_status.json": "6d46c532bcda69d97fbe863d93961236d718fe9645d0d2dc13be768f4c0bec49",
+    "data/v5_financial_m/filing_refresh/state.json": "cacd0982016634124c65d11efbf7cf9dfdaab03577a9486cfc3b1e4d0a31792a",
+    "data/v5_financial_m/status.json": "cc939f8da7829b706ea670a0cfa5be9c25da77980679f8635eba5e8b3bf8a89d",
+    "scripts/krx_v5_r14_dart_incremental_m.py": "96fdc4e3f86627e05e1e3245f7b01860f278544dd23d9bf79269a8a0db199f97",
+    "scripts/krx_v5_r14_financial_pipeline_n.py": "1d7676710c61afc4a2e4b26c70a7691aaf5f751df9481099fe7f424d6dc74c50",
+    "scripts/krx_v5_r14_grade_engine.py": "d56d5c6ae152d085b34e51d1d417a59adce322f548cb75a8e8144aaf14bd3afa",
+    "v5_reports/stage28/r14_candidate_exclusion_gate.json": "e925611badffa5fca7dda93b128848541ce478c8a4bf5e6cc3cc3ac6c348689b",
+    "v5_reports/stage28/r14_stage55_p2_provenance_gate_20261120.json": "1817d5de737756c515df83ac40164277da3cc245002563ae444812e63efc1ed7"
+  },
+  "state": "CANDIDATE_RESEARCH_REGRADE_PERSISTED",
+  "unassessed_identifier_rows": 101
+}
