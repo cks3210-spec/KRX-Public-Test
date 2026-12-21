@@ -25,14 +25,15 @@
     ]
   ],
   "universe_count": 1304,
-  "processed_this_universe": 680,
-  "remaining": 624,
+  "processed_this_universe": 700,
+  "remaining": 604,
   "verified_snapshot_count": 1274,
   "statuses": {
-    "UNCHANGED_FILING": 617,
+    "UNCHANGED_FILING": 635,
     "CORP_CODE_MISSING_OR_SHARE_CLASS": 21,
-    "FINANCIAL_INCOMPLETE": 21,
-    "VERIFIED": 21
+    "FINANCIAL_INCOMPLETE": 22,
+    "VERIFIED": 21,
+    "NO_AVAILABLE_COMPLETE_STATEMENT": 1
   },
   "note": "Dynamic fiscal years; recent financial filing checks reduce redundant full statements; 90-day forced refresh; quarterly amounts may be cumulative; no investment ratings; no filing-date certification"
 }
