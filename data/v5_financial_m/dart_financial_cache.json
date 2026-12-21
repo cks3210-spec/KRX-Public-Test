@@ -86024,19 +86024,20 @@
   },
   "127120:2025:annual": {
     "accounts": {
-      "assets": 123036511340,
-      "equity": 68592952210,
-      "liabilities": 54443559130,
+      "assets": 126075384582,
+      "equity": 67874451208,
+      "liabilities": 58200933374,
       "previous_assets": 54386406588,
       "previous_equity": 25029674158,
       "previous_liabilities": 29356732430,
       "previous_profit": -10801688734,
       "previous_revenue": 15907717174,
-      "profit": -16445157062,
+      "profit": -15171929520,
       "revenue": 19316467820
     },
+    "amount_basis": "ANNUAL",
+    "archive_observed_market_date": "20261221",
     "corp_code": "00642541",
-    "fetched_utc": "2026-11-18T20:56:24.725271+00:00",
     "fs_div": "CFS",
     "matched_accounts": {
       "assets": 1,
@@ -86045,8 +86046,14 @@
       "profit": 1,
       "revenue": 1
     },
+    "point_in_time_verified": false,
+    "receipt": "20261221000009",
     "records_seen": 157,
+    "repair_source": "EXACT_RECEIPT_ARCHIVE",
     "report": "annual",
+    "source_archive": "data/v5_financial_m/filing_refresh/raw/20261221000009_CFS.json.gz",
+    "source_archive_sha256": "4d07c14d744079720cca7f677bb19a21018bf60774ebe58610f7a1d16092a8c2",
+    "source_receipt_date": "20261221",
     "status": "000",
     "year": 2025
   },

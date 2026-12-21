@@ -33,7 +33,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001997",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000020:2025:q3": {
@@ -393,7 +393,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515002127",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000120:2025:q3": {
@@ -537,7 +537,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515002181",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000150:2025:q3": {
@@ -753,7 +753,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001803",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000250:2025:q3": {
@@ -825,7 +825,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001947",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000270:2025:q3": {
@@ -978,7 +978,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001680",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "000320:2025:q3": {
@@ -1737,6 +1737,15 @@
       "result": "LINK_CUMULATIVE_ONLY",
       "year": 2026
     },
+    "009410:2026:q3": {
+      "available_not_before": "20261221",
+      "corp_code": "00153861",
+      "filing_date": "20261221",
+      "period": "q3",
+      "receipt": "20261221000261",
+      "result": "LINK_CUMULATIVE_ONLY",
+      "year": 2026
+    },
     "009780:2024:annual": {
       "available_not_before": "20250320",
       "corp_code": "00121154",
@@ -1986,7 +1995,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001390",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "026890:2025:q3": {
@@ -2995,6 +3004,15 @@
       "period": "annual",
       "receipt": "20261120000604",
       "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "year": 2025
+    },
+    "127120:2025:annual": {
+      "available_not_before": "20261221",
+      "corp_code": "00642541",
+      "filing_date": "20261221",
+      "period": "annual",
+      "receipt": "20261221000009",
+      "result": "APPLY_NEWER_THAN_LEGACY_FETCH",
       "year": 2025
     },
     "158430:2024:annual": {
@@ -4731,7 +4749,7 @@
       "filing_date": "20250515",
       "period": "q1",
       "receipt": "20250515001526",
-      "result": "LATEST_RECEIPT_NOT_ARCHIVED",
+      "result": "LINK_CUMULATIVE_ONLY",
       "year": 2025
     },
     "389650:2025:q3": {
@@ -5034,7 +5052,7 @@
   },
   "filing_inventory_complete": true,
   "filing_refresh_error": false,
-  "filing_scanned_through": "20261218",
+  "filing_scanned_through": "20261221",
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
   "inputs": {
@@ -5086,6 +5104,26 @@
       "point_in_time_verified": false,
       "receipt": "20260318001027",
       "sha256": "f10c90eb01d6f88609535584bc525a5c7458fbf3cf2b75c7f11e6562ee05bbb0",
+      "year": 2025
+    },
+    "000020:2025:q1": {
+      "accounts": {
+        "assets": 625144182384,
+        "equity": 370085366011,
+        "liabilities": 228101166692,
+        "profit": 34330457,
+        "revenue": 125674434732
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001997_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00119195",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001997",
+      "sha256": "3d9f66ed98ceebbdd8d8c4ab711625ec18c9f37f555aa620cb4d76de86dd0ada",
       "year": 2025
     },
     "000020:2025:q3": {
@@ -5568,6 +5606,26 @@
       "sha256": "a2f5c870d14b89c8a02e21c23937f39591c055a306c3dea7ee8636e3c593bac5",
       "year": 2025
     },
+    "000120:2025:q1": {
+      "accounts": {
+        "assets": 9917468022880,
+        "equity": 3955391525634,
+        "liabilities": 5655838404778,
+        "profit": 35854635110,
+        "revenue": 2992585545195
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515002127_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00113410",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515002127",
+      "sha256": "0aedef76dc4730e6cd46c5091e363b154a7f9434eca4e012eb9c1fa1cbabf273",
+      "year": 2025
+    },
     "000120:2025:q3": {
       "accounts": {
         "assets": 10345500584818,
@@ -5721,6 +5779,26 @@
       "point_in_time_verified": false,
       "receipt": "20260323000945",
       "sha256": "fa24ce739ad135cd2daa3bec9c68e2bf56011ecf0b3d2f0e29e0d24b1d78caa9",
+      "year": 2025
+    },
+    "000150:2025:q1": {
+      "accounts": {
+        "assets": 30791952000000,
+        "equity": 1495919000000,
+        "liabilities": 18843148000000,
+        "profit": 23645000000,
+        "revenue": 4298676000000
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515002181_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00117212",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515002181",
+      "sha256": "a41071f4214989da4cdebdde1d0a62cd063d54eb821d77ae1fb87dce2cc98052",
       "year": 2025
     },
     "000150:2025:q3": {
@@ -6013,6 +6091,26 @@
       "sha256": "4f6323d8e4db108c24193347697f405821a5f7abed95d94c4681f3d49c3113d8",
       "year": 2025
     },
+    "000250:2025:q1": {
+      "accounts": {
+        "assets": 493785793776,
+        "equity": 262051432280,
+        "liabilities": 147540557927,
+        "profit": 478231629,
+        "revenue": 50617981535
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001803_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00128546",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001803",
+      "sha256": "9f016d06b4af49e90b7d158c97c340a61930e69fca1f87a438b5289750ae212d",
+      "year": 2025
+    },
     "000250:2025:q3": {
       "accounts": {
         "assets": 529956225170,
@@ -6101,6 +6199,26 @@
       "point_in_time_verified": false,
       "receipt": "20260312001224",
       "sha256": "732a9f1d3533a72700c5e984d30616a5e6dc85ac07fc7f629885c7d824fd1ef8",
+      "year": 2025
+    },
+    "000270:2025:q1": {
+      "accounts": {
+        "assets": 96285813000000,
+        "equity": 56007377000000,
+        "liabilities": 40269635000000,
+        "profit": 2392963000000,
+        "revenue": 28017510000000
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001947_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00106641",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001947",
+      "sha256": "bc580c9258202ee140452234b800a84e9111211351f1b7e8f14e207a6c0d4e7c",
       "year": 2025
     },
     "000270:2025:q3": {
@@ -6264,6 +6382,26 @@
       "point_in_time_verified": false,
       "receipt": "20260312001302",
       "sha256": "dcb06cc98a022c2de7ada9ca0d3b4e1411057b9faa571974401c92dd301bc415",
+      "year": 2025
+    },
+    "000320:2025:q1": {
+      "accounts": {
+        "assets": 1219757736204,
+        "equity": 470693488630,
+        "liabilities": 451316438241,
+        "profit": 6223342229,
+        "revenue": 288913668228
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001680_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00113508",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001680",
+      "sha256": "21680a95a9fe0598141349be123202f808404c505aec0dea29df932a938a1617",
       "year": 2025
     },
     "000320:2025:q3": {
@@ -7003,6 +7141,26 @@
       "sha256": "fe3105a0b5a16da3bf0d1fa016d7c633f7cc3be944658e7353bbeec7d3566a9f",
       "year": 2026
     },
+    "009410:2026:q3": {
+      "accounts": {
+        "assets": 3735659933970,
+        "equity": 615606849590,
+        "liabilities": 3082326094656,
+        "profit": -41519174656,
+        "revenue": 1022866987978
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261221000261_CFS.json.gz",
+      "available_not_before": "20261221",
+      "corp_code": "00153861",
+      "filing_date": "20261221",
+      "fs_div": "CFS",
+      "period": "q3",
+      "point_in_time_verified": false,
+      "receipt": "20261221000261",
+      "sha256": "89147bb72ff4fff8d82c2a89b447f0d5cfe604f4e731c956fa1f6bec5e167776",
+      "year": 2026
+    },
     "009780:2024:annual": {
       "accounts": {
         "assets": 259494039611,
@@ -7304,6 +7462,26 @@
       "point_in_time_verified": false,
       "receipt": "20260319000750",
       "sha256": "6a60ab007c3ea4af59d00f794e63e0ca94d1f03399475f8608ecf346dc6a7650",
+      "year": 2025
+    },
+    "026890:2025:q1": {
+      "accounts": {
+        "assets": 252134244743,
+        "equity": 234655963029,
+        "liabilities": 17339484472,
+        "profit": -4435830921,
+        "revenue": 16559383951
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001390_CFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "00117498",
+      "filing_date": "20250515",
+      "fs_div": "CFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001390",
+      "sha256": "381c11a0cd8ed328333651450fa621e02ee0a0dc99483fcf4607d08447698cb0",
       "year": 2025
     },
     "026890:2025:q3": {
@@ -8637,6 +8815,31 @@
       "receipt": "20261130001434",
       "sha256": "5435cc4d005e9d7129c80166bf9b9ada76f0e67b7ed8638031928d50fd242013",
       "year": 2026
+    },
+    "127120:2025:annual": {
+      "accounts": {
+        "assets": 126075384582,
+        "equity": 67874451208,
+        "liabilities": 58200933374,
+        "previous_assets": 54386406588,
+        "previous_equity": 25029674158,
+        "previous_liabilities": 29356732430,
+        "previous_profit": -10801688734,
+        "previous_revenue": 15907717174,
+        "profit": -15171929520,
+        "revenue": 19316467820
+      },
+      "amount_basis": "ANNUAL",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20261221000009_CFS.json.gz",
+      "available_not_before": "20261221",
+      "corp_code": "00642541",
+      "filing_date": "20261221",
+      "fs_div": "CFS",
+      "period": "annual",
+      "point_in_time_verified": false,
+      "receipt": "20261221000009",
+      "sha256": "4d07c14d744079720cca7f677bb19a21018bf60774ebe58610f7a1d16092a8c2",
+      "year": 2025
     },
     "158430:2024:annual": {
       "accounts": {
@@ -11579,6 +11782,24 @@
       "sha256": "123ae4000ad2ae55791cb2c7162f087e7ce2badb5c509ca951f5e44128b3c06c",
       "year": 2025
     },
+    "389650:2025:q1": {
+      "accounts": {
+        "assets": 59167125790,
+        "liabilities": 13861968578,
+        "revenue": 3773575369
+      },
+      "amount_basis": "CUMULATIVE_INTERIM_IS_CIS",
+      "archive": "data/v5_financial_m/filing_refresh/raw/20250515001526_OFS.json.gz",
+      "available_not_before": "20250515",
+      "corp_code": "01385050",
+      "filing_date": "20250515",
+      "fs_div": "OFS",
+      "period": "q1",
+      "point_in_time_verified": false,
+      "receipt": "20250515001526",
+      "sha256": "519ca673e033b1a802bd051df94ffc8177fd5381797ac94befd94645fcb3cd59",
+      "year": 2025
+    },
     "389650:2025:q3": {
       "accounts": {
         "assets": 58090006186,
@@ -11702,7 +11923,7 @@
   },
   "investment_decisions_authorized": false,
   "legacy_ttm_cumulative_verified": false,
-  "market_date": "20261218",
+  "market_date": "20261221",
   "schema": 1,
   "strict_ttm": {
     "000020": {
