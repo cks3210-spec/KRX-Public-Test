@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
   "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261217",
-  "expected_market_date": "20261217",
-  "evaluation_date_kst": "20261218",
-  "generated_kst": "2026-12-18T11:46:23.082357+09:00",
-  "source_commit": "885138a08ad7a10df8f00ba8bf4ec0fce1a50e3d",
-  "run_id": "50211902215",
+  "market_date": "20261218",
+  "expected_market_date": "20261218",
+  "evaluation_date_kst": "20261221",
+  "generated_kst": "2026-12-21T11:42:11.719272+09:00",
+  "source_commit": "52df153f125de2d6d6b9a5e8e697d5c213fc843d",
+  "run_id": "50716037177",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -21,11 +21,11 @@
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
   ],
-  "full_research_run_id": "50210447424",
-  "full_research_status_sha256": "746e5cc613760f18984fdf6a83c20ed537ea99d9ffdb624c986e50b05d266733",
-  "market_rows": 2771,
+  "full_research_run_id": "50695521702",
+  "full_research_status_sha256": "bcc30eff3bb9112103a6ce7b5de212348d22a8558353f7f80045e4bbd771bc43",
+  "market_rows": 2772,
   "research_grade_counts": {
-    "B": 14,
+    "B": 15,
     "A": 9
   },
   "same_date_complete_kis": true,
@@ -39,11 +39,11 @@
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
       "SHARE_EVIDENCE_PLANNED": 58,
-      "EXCLUDED_MARKET_CAP": 1445,
+      "EXCLUDED_MARKET_CAP": 1438,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 56,
-      "HOLD_DISCLOSURE_OR_IDENTITY": 27,
-      "HOLD_FILING_RECEIPT_MISSING": 1168,
-      "HOLD_CLASS_EVIDENCE_MISSING": 1,
+      "HOLD_DISCLOSURE_OR_IDENTITY": 28,
+      "HOLD_FILING_RECEIPT_MISSING": 1174,
+      "HOLD_CLASS_EVIDENCE_MISSING": 2,
       "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 5,
       "HOLD_CORP_OR_BASIS_MISSING": 11
     },
