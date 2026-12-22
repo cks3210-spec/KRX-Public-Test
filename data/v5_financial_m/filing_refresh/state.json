@@ -16950,8 +16950,8 @@
       "retry_after_market_date": "20270114"
     }
   },
-  "last_attempt_market_date": "20261221",
-  "last_error": "",
+  "last_attempt_market_date": "20261222",
+  "last_error": "URLError: <urlopen error timed out>",
   "receipts": {
     "20250306000691": {
       "attempts": 0,
@@ -31926,5 +31926,5 @@
   },
   "scanned_through": "20261221",
   "schema": 1,
-  "updated_utc": "2026-12-21T23:36:40.930267+00:00"
+  "updated_utc": "2026-12-22T23:35:50.368708+00:00"
 }
