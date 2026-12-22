@@ -1,14 +1,21 @@
 {
-  "latest_trading_date": "20261221",
+  "latest_trading_date": "20261222",
   "sessions_stored": 70,
-  "total_rows_stored": 193701,
+  "total_rows_stored": 193709,
   "kospi_rows_latest": 934,
-  "kosdaq_rows_latest": 1838,
-  "marketcap_1000uk_screened": 1339,
+  "kosdaq_rows_latest": 1839,
+  "marketcap_1000uk_screened": 1334,
   "spac_excluded": 0,
   "ma10_unavailable": 3,
   "golden_cross_eligible": 1336,
   "golden_cross_3d": 190,
   "uptrend_maintained": 436,
-  "note": "Technical observation only; not investment grade S/A/B or buy advice."
+  "note": "Official market and daily/v4 observations are current; legacy golden-cross metrics are separately dated and excluded from investment evaluation. No investment authorization.",
+  "technical_indicators_asof": "20261222",
+  "indicator_metrics_asof": "20261221",
+  "technical_indicators_status": "CURRENT_DAILY_V4_LEGACY_GC_EXCLUDED",
+  "daily_indicators_asof": "20261222",
+  "v4_indicators_asof": "20261222",
+  "golden_cross_indicators_asof": "20261221",
+  "technical_rebuild_baseline": "20261221"
 }
