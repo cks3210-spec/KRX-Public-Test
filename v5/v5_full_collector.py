@@ -53,6 +53,66 @@ MIN_INTERVAL=float(os.getenv('V5_API_INTERVAL','0.45'))
 FULL_REFRESH_DAYS=int(os.getenv('V5_FULL_REFRESH_DAYS','90'))
 
 class ApiFailure(Exception): pass
+class CheckpointPublishError(Exception): pass
+
+CHECKPOINT_FILES=('checkpoint.json','financial_latest.json','financial_changes.json','summary.json')
+
+def publish_checkpoint(state=STATE):
+    """Preserve concurrent history updates, but never overwrite another collector's checkpoint."""
+    def git(*args,check=True):
+        return subprocess.run(['git','-C',str(state),*args],check=check,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    def ancestor(a,b):
+        r=git('merge-base','--is-ancestor',a,b,check=False)
+        if r.returncode not in (0,1):raise CheckpointPublishError('CHECKPOINT_ANCESTRY_UNKNOWN')
+        return r.returncode==0
+    def same(a,b,paths=()):
+        r=git('diff','--quiet',a,b,'--',*paths,check=False)
+        if r.returncode not in (0,1):raise CheckpointPublishError('CHECKPOINT_DIFF_UNKNOWN')
+        return r.returncode==0
+    try:
+        for attempt in range(5):
+            print(f'CHECKPOINT_PUBLISH_ATTEMPT {attempt+1}/5',flush=True)
+            local=git('rev-parse','HEAD').stdout.strip()
+            probe=git('ls-remote','--exit-code','--heads','origin','refs/heads/v5-state',check=False)
+            if probe.returncode==0:
+                fetched=git('fetch','--no-tags','origin','refs/heads/v5-state',check=False)
+                if fetched.returncode!=0:
+                    if attempt<4:time.sleep(2*(attempt+1))
+                    continue
+                remote=git('rev-parse','FETCH_HEAD').stdout.strip()
+                if local!=remote:
+                    if ancestor(local,remote):
+                        if not same(local,remote,CHECKPOINT_FILES):
+                            raise CheckpointPublishError('CHECKPOINT_REMOTE_DATA_CHANGED')
+                        git('merge','--ff-only',remote)
+                    elif not ancestor(remote,local):
+                        base=git('merge-base',local,remote,check=False)
+                        if base.returncode!=0:raise CheckpointPublishError('CHECKPOINT_UNRELATED_HISTORY')
+                        base=base.stdout.strip()
+                        if not same(base,remote,CHECKPOINT_FILES):
+                            raise CheckpointPublishError('CHECKPOINT_REMOTE_DATA_CHANGED')
+                        paths=set(git('diff','--name-only',base,local).stdout.splitlines())
+                        if not paths.issubset(CHECKPOINT_FILES):
+                            raise CheckpointPublishError('CHECKPOINT_UNEXPECTED_LOCAL_PATHS')
+                        # Only disjoint remote paths changed. Preserve all remote history data.
+                        r=git('rebase','--onto',remote,base,check=False)
+                        if r.returncode!=0:
+                            git('rebase','--abort',check=False)
+                            raise CheckpointPublishError('CHECKPOINT_REBASE_CONFLICT')
+                        if not same(local,'HEAD',CHECKPOINT_FILES):
+                            raise CheckpointPublishError('CHECKPOINT_REBASE_CHANGED_DATA')
+            elif probe.returncode!=2:
+                if attempt<4:time.sleep(2*(attempt+1))
+                continue
+            pushed=git('push','origin','HEAD:refs/heads/v5-state',check=False)
+            if pushed.returncode==0:
+                print('CHECKPOINT_PUBLISH_SUCCESS',flush=True)
+                return
+            if attempt<4:time.sleep(2*(attempt+1))
+        raise CheckpointPublishError('CHECKPOINT_PUBLISH_RETRY_EXHAUSTED')
+    except subprocess.CalledProcessError as exc:
+        raise CheckpointPublishError('CHECKPOINT_GIT_COMMAND_FAILED') from exc
+
 
 def api(endpoint,params,binary=False):
     params={'crtfc_key':KEY,**params}
@@ -153,7 +213,9 @@ def main():
         completed={}
     checkpoint['cycle']=cycle
     new_count=0
+    publish_failed=False
     def flush():
+        nonlocal publish_failed
         checkpoint.update({'completed':completed,'universe_date':universe_date,'cycle':cycle,'last_updated_utc':datetime.now(timezone.utc).isoformat(timespec='seconds')})
         save_atomic(STATE/'checkpoint.json',checkpoint)
         save_atomic(STATE/'financial_latest.json',snapshots)
@@ -161,11 +223,17 @@ def main():
         status=Counter(str(v.get('status')) for v in completed.values())
         save_atomic(STATE/'summary.json',{'asof_utc':stamp,'universe_date':universe_date,'cycle':cycle,'latest_report_candidates':REPORTS[:4],'universe_count':len(stocks),'processed_this_universe':len(completed),'remaining':sum(s['ISU_CD'] not in completed for s in stocks),'verified_snapshot_count':len(snapshots),'statuses':dict(status),'note':'Dynamic fiscal years; recent financial filing checks reduce redundant full statements; 90-day forced refresh; quarterly amounts may be cumulative; no investment ratings; no filing-date certification'})
         # Durable checkpoint: commit/push only to dedicated v5-state branch.
-        subprocess.run(['git','-C',str(STATE),'add','-A'],check=True)
-        changed=subprocess.run(['git','-C',str(STATE),'diff','--cached','--quiet']).returncode
-        if changed:
-            subprocess.run(['git','-C',str(STATE),'commit','-m','v5: save verified collection checkpoint'],check=True,stdout=subprocess.DEVNULL)
-            subprocess.run(['git','-C',str(STATE),'push','origin','HEAD:v5-state'],check=True,stdout=subprocess.DEVNULL)
+        try:
+            subprocess.run(['git','-C',str(STATE),'add','--',*CHECKPOINT_FILES],check=True)
+            changed=subprocess.run(['git','-C',str(STATE),'diff','--cached','--quiet']).returncode
+            if changed not in (0,1):raise CheckpointPublishError('CHECKPOINT_STAGE_CHECK_FAILED')
+            if changed:
+                subprocess.run(['git','-C',str(STATE),'commit','-m','v5: save verified collection checkpoint'],check=True,stdout=subprocess.DEVNULL)
+                publish_checkpoint(STATE)
+        except (CheckpointPublishError,subprocess.CalledProcessError):
+            publish_failed=True
+            # Keep local checkpoint files available to the existing always() artifact step.
+            raise
 
     try:
         for s in stocks:
@@ -234,7 +302,7 @@ def main():
                 flush()
                 print('checkpoint',len(completed),'/',len(stocks),flush=True)
     finally:
-        flush()
+        if not publish_failed:flush()
     print(json.dumps(load(STATE/'summary.json',{}),ensure_ascii=False,indent=2))
 
 if __name__=='__main__':main()
