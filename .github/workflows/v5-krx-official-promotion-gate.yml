@@ -133,6 +133,66 @@ jobs:
                   need(all(r['source']=='KRX_OPEN_API' and r['source_sha256']==h for r in raw if r['MARKET']==m),'SOURCE_HASH_MISMATCH')
               return day,rows,s
 
+          def build_original_technical(history, day):
+              """Reuse the established daily-indicator formulas and current v4 rule.
+              Golden-cross files/counts are not rebuilt or used for investment evaluation.
+              """
+              import pandas as pd
+              df=pd.read_csv(history,dtype={'BAS_DD':'string','ISU_CD':'string'},encoding='utf-8-sig')
+              required=['BAS_DD','MARKET','ISU_CD','ISU_NM','TDD_CLSPRC','ACC_TRDVOL','MKTCAP']
+              if not set(required).issubset(df.columns):raise ValueError('TECHNICAL_INPUT_COLUMNS')
+              for col in ('TDD_CLSPRC','ACC_TRDVOL','MKTCAP'):
+                  df[col]=pd.to_numeric(df[col],errors='raise')
+              if df[required].isna().any().any() or df.duplicated(['BAS_DD','ISU_CD']).any():raise ValueError('TECHNICAL_INPUT_IDENTITY')
+              if (df['TDD_CLSPRC']<=0).any() or (df['ACC_TRDVOL']<0).any() or (df['MKTCAP']<=0).any():raise ValueError('TECHNICAL_INPUT_VALUES')
+              df=df[df['BAS_DD']<=day].sort_values(['ISU_CD','BAS_DD']).copy()
+              if df.empty or df['BAS_DD'].max()!=day or df['BAS_DD'].nunique()<60:raise ValueError('TECHNICAL_HISTORY_DATE_OR_LENGTH')
+              g=df.groupby('ISU_CD',sort=False)
+              for n in (5,10,20,60):
+                  df[f'MA{n}']=g['TDD_CLSPRC'].transform(lambda s:s.rolling(n,min_periods=n).mean())
+              df['VOL20_PREV']=g['ACC_TRDVOL'].transform(lambda s:s.shift(1).rolling(20,min_periods=20).mean())
+              df['MA20_5D_AGO']=g['MA20'].shift(5)
+              df['CLOSE_20D_AGO']=g['TDD_CLSPRC'].shift(20)
+              df['VOLUME_RATIO']=df['ACC_TRDVOL']/df['VOL20_PREV'].replace(0,float('nan'))
+              df['RETURN_20D_PCT']=(df['TDD_CLSPRC']/df['CLOSE_20D_AGO'].replace(0,float('nan'))-1)*100
+              df['VOL20_RECENT']=g['ACC_TRDVOL'].transform(lambda s:s.rolling(20,min_periods=20).mean())
+              df['VOL20_EARLIER']=g['ACC_TRDVOL'].transform(lambda s:s.shift(20).rolling(20,min_periods=20).mean())
+              df['VOLUME_RATIO_20V20']=df['VOL20_RECENT']/df['VOL20_EARLIER'].replace(0,float('nan'))
+              last=df.loc[df['BAS_DD'].eq(day)&df['MKTCAP'].ge(100_000_000_000)].copy()
+              if last.empty or set(last['MARKET'])!={'KOSPI','KOSDAQ'}:raise ValueError('TECHNICAL_SCOPE_EMPTY')
+              last['UPTREND']=((last['MA5']>last['MA10'])&(last['MA10']>last['MA20'])&(last['MA20']>last['MA60'])&(last['TDD_CLSPRC']>last['MA20'])&(last['MA20']>last['MA20_5D_AGO']))
+              last['TECHNICAL_SCREEN']=(last['UPTREND']&last['MA60'].notna()&last['VOLUME_RATIO'].between(1.5,8)&last['RETURN_20D_PCT'].le(35)&last['TDD_CLSPRC'].le(last['MA20']*1.15))
+              last['V4_SCREEN']=last['VOLUME_RATIO_20V20'].ge(3)&last['RETURN_20D_PCT'].between(-5,3)
+              dcols=required+['MA5','MA10','MA20','MA60','VOLUME_RATIO','RETURN_20D_PCT','UPTREND','TECHNICAL_SCREEN']
+              vcols=required+['VOL20_RECENT','VOL20_EARLIER','VOLUME_RATIO_20V20','RETURN_20D_PCT','V4_SCREEN']
+              daily=last[dcols].copy()
+              for col in ['MA5','MA10','MA20','MA60','VOLUME_RATIO','RETURN_20D_PCT']:daily[col]=daily[col].round(3)
+              return {'daily_indicators.csv':daily.sort_values(['TECHNICAL_SCREEN','VOLUME_RATIO'],ascending=[False,False]),
+                      'v4_indicators.csv':last[vcols].sort_values(['V4_SCREEN','VOLUME_RATIO_20V20'],ascending=[False,False])}
+
+          def prepare_technical(history,day,folder):
+              import pandas as pd
+              # Exact prior-result regression guard: compare all historical identities, figures and flags
+              # before applying either calculation to a new official session. Never overwrite on mismatch.
+              existing={name:pd.read_csv(folder/name,dtype={'BAS_DD':'string','ISU_CD':'string'},encoding='utf-8-sig') for name in ('daily_indicators.csv','v4_indicators.csv')}
+              dates={str(x) for frame in existing.values() for x in frame['BAS_DD'].unique()}
+              if len(dates)!=1:raise ValueError('TECHNICAL_BASELINE_MIXED_DATES')
+              baseline=dates.pop()
+              if baseline>day:raise ValueError('TECHNICAL_DATE_REGRESSION')
+              prior=build_original_technical(history,baseline)
+              for name,old in existing.items():
+                  cols=list(old.columns)
+                  new=prior[name]
+                  if list(new.columns)!=cols:raise ValueError('TECHNICAL_BASELINE_SCHEMA_'+name)
+                  try:
+                      pd.testing.assert_frame_equal(old.sort_values(['MARKET','ISU_CD']).reset_index(drop=True),
+                                                    new.sort_values(['MARKET','ISU_CD']).reset_index(drop=True),
+                                                    check_dtype=False,check_exact=False,rtol=1e-9,atol=1e-8)
+                  except AssertionError as exc:raise ValueError('TECHNICAL_BASELINE_MISMATCH_'+name) from exc
+              if baseline==day:return {},baseline,len(prior['daily_indicators.csv'])
+              latest=build_original_technical(history,day)
+              return {name:frame.to_csv(index=False,lineterminator='\n').encode('utf-8-sig') for name,frame in latest.items()},baseline,len(latest['daily_indicators.csv'])
+
           def market_phase():
               latest=D/'latest.csv';history=D/'daily_70d.csv.gz';summary=D/'summary.json';price=P/'daily_prices.csv';marker=P/'last_market_date.txt'
               current=canonical(read(latest,COLS));dates={k[0] for k in current};need(len(dates)==1,'MIXED_LATEST_DATES');old=dates.pop();oldc=complete(current,old)
@@ -248,6 +308,31 @@ jobs:
                   history.write_bytes(gzip.compress(csvbytes([newhist[k] for k in sorted(newhist)],COLS),compresslevel=6,mtime=0))
                   oldsum.update(latest_trading_date=day,sessions_stored=70,total_rows_stored=len(newhist),kospi_rows_latest=c['KOSPI'],kosdaq_rows_latest=c['KOSDAQ'],marketcap_1000uk_screened=sum(int(r['MKTCAP'])>=100_000_000_000 for r in rows.values()),technical_indicators_asof=oldsum.get('technical_indicators_asof',old),indicator_metrics_asof=oldsum.get('indicator_metrics_asof',old),technical_indicators_status='STALE_PENDING_ORIGINAL_V4_G_REBUILD',note='Official KRX price source updated; technical indicator metrics retain their own as-of date; no investment authorization.')
                   writej(summary,oldsum);paths.extend([latest,history,summary])
+              # Restore daily/v4 observation data from validated history, with an exact prior-output regression guard.
+              # Never overwrite the prior observations when that guard fails; never rebuild golden-cross metrics here.
+              if (oldsum.get('technical_indicators_asof')==day and oldsum.get('technical_indicators_status')=='CURRENT_DAILY_V4_LEGACY_GC_EXCLUDED'):
+                  report['technical_rebuild_state']='SKIP_ALREADY_CURRENT'
+              else:
+                  technical=None
+                  try:
+                      output,baseline,eligible=prepare_technical(history,day,D)
+                      if eligible!=oldsum['marketcap_1000uk_screened']:raise ValueError('TECHNICAL_SCOPE_COUNT_MISMATCH')
+                      technical=(output,baseline,eligible)
+                  except (ValueError,KeyError,AssertionError,ImportError,OSError,TypeError) as exc:
+                      report.update(technical_rebuild_state='HOLD_TECHNICAL_BASELINE_OR_INPUT',technical_rebuild_reason=str(exc)[:150])
+                      print('HOLD_TECHNICAL_BASELINE_OR_INPUT',str(exc)[:150],flush=True)
+                  if technical is not None:
+                      output,baseline,eligible=technical
+                      gc_date=oldsum.get('golden_cross_indicators_asof',oldsum.get('indicator_metrics_asof',old))
+                      for name,raw in output.items():
+                          p=D/name;p.write_bytes(raw);paths.append(p)
+                      oldsum.update(technical_indicators_asof=day,daily_indicators_asof=day,v4_indicators_asof=day,
+                                    golden_cross_indicators_asof=gc_date,technical_indicators_status='CURRENT_DAILY_V4_LEGACY_GC_EXCLUDED',
+                                    technical_rebuild_baseline=baseline,
+                                    note='Official market and daily/v4 observations are current; legacy golden-cross metrics are separately dated and excluded from investment evaluation. No investment authorization.')
+                      writej(summary,oldsum)
+                      if summary not in paths:paths.append(summary)
+                      report.update(technical_rebuild_state='VERIFIED_PRIOR_BASELINE_AND_CURRENT',technical_rebuild_baseline=baseline,technical_rows=eligible)
               if added:
                   price.write_bytes(csvbytes([dict(zip(PCOLS,(*k,ledger[k]))) for k in sorted(ledger)],PCOLS));paths.append(price)
               if oldmarker!=day:marker.write_text(day+'\n');paths.append(marker)
