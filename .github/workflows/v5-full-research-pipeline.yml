@@ -24,7 +24,7 @@ jobs:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     permissions:
       contents: write
-      actions: read
+      actions: write # Dispatch the existing Stage 10 briefing; no collection.
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -114,7 +114,10 @@ jobs:
           latest=Path('data/v5_full_research/latest_status.json')
           if latest.is_file():
               old=read(latest)
-              if old.get('market_date')==day and old.get('input_fingerprint')==fp and old.get('state')=='FULL_SCOPE_RESEARCH_ONLY':finish('SKIP_UNCHANGED_INPUTS '+day)
+              if old.get('market_date')==day and old.get('input_fingerprint')==fp and old.get('state')=='FULL_SCOPE_RESEARCH_ONLY':
+                  # Recover a missed fourth-level workflow_run without re-evaluation.
+                  with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'briefing_check=true\nday={day}\n')
+                  finish('SKIP_UNCHANGED_INPUTS '+day)
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'ready=true\nday={day}\nfingerprint={fp}\n')
           PY
       - name: Offline integrated self-tests
@@ -192,6 +195,38 @@ jobs:
           base=$(git rev-parse HEAD)
           git commit -m 'Persist full-scope research status and encrypted snapshot'
           bash scripts/v5_full_safe_publish.sh "$base" "$(git rev-parse HEAD)" "${{ steps.gate.outputs.day }}"
+      - name: Dispatch existing Stage 10 if saved briefing is stale
+        if: ${{ (steps.gate.outputs.ready == 'true' || steps.gate.outputs.briefing_check == 'true') && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DAY: ${{ steps.gate.outputs.day }}
+        run: |
+          set -euo pipefail
+          # workflow_run chains are capped at three levels; workflow_dispatch starts a new chain.
+          # Read current main, not the pre-publication checkout. Do not dispatch on date mismatch.
+          git fetch --no-tags origin main
+          python - <<'PY'
+          import hashlib,json,os,subprocess
+          def get(path):
+              p=subprocess.run(['git','show','FETCH_HEAD:'+path],capture_output=True)
+              return p.stdout if p.returncode==0 else None
+          full_raw=get('data/v5_full_research/latest_status.json')
+          market_raw=get('data/summary.json')
+          if not full_raw or not market_raw:raise SystemExit('HOLD_BRIEFING_SOURCE_MISSING')
+          full=json.loads(full_raw);market=json.loads(market_raw);day=os.environ['EXPECTED_DAY']
+          if market.get('latest_trading_date')!=day or full.get('market_date')!=day:
+              raise SystemExit('HOLD_BRIEFING_SOURCE_DATE_CHANGED')
+          if (full.get('state')!='FULL_SCOPE_RESEARCH_ONLY' or full.get('investment_decisions_authorized') is not False
+              or full.get('final_ab_count')!=0 or full.get('final_buy_signals')!=0):
+              raise SystemExit('HOLD_BRIEFING_UNSAFE_FULL_STATUS')
+          old_raw=get('data/v5_stage10/latest_status.json')
+          old=json.loads(old_raw) if old_raw else {}
+          if (old.get('market_date')==day and old.get('state')=='RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD'
+              and old.get('full_research_status_sha256')==hashlib.sha256(full_raw).hexdigest()):
+              print('STAGE10_ALREADY_CURRENT');raise SystemExit(0)
+          subprocess.run(['gh','workflow','run','v5-stage10-briefing-integration.yml','--ref','main','--repo',os.environ['GITHUB_REPOSITORY']],check=True)
+          print('STAGE10_DISPATCH_REQUESTED '+day)
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.gate.outputs.ready == 'true' }}
         with:
