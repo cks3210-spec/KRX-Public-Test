@@ -115,9 +115,17 @@ jobs:
           
           def broker_snapshot(day):
               p=KIS/day/'observations.json'
-              # Legacy public output cannot consume unencrypted KIS observations.
+              # Legacy public output must never decrypt or publish private KIS observations.
               require(not p.is_file(),'LEGACY_PLAINTEXT_KIS_PUBLICATION_BLOCKED')
-              return None,{}
+              archive=KIS/day/'observations.aes'; status=KIS/day/'status.json'
+              require(archive.is_file()==status.is_file(),'KIS_ARCHIVE_PAIR_INCOMPLETE')
+              if not archive.is_file():return 'HOLD_NO_KIS_SNAPSHOT',[]
+              s=read(status)
+              require(s.get('observation_session')==day,'KIS_ARCHIVE_DATE_MISMATCH')
+              require(s.get('state') in ('KIS_BROKER_COLLECTION_COMPLETE','KIS_BROKER_PARTIAL_CHECKPOINT'),'KIS_ARCHIVE_STATUS_INVALID')
+              require(s.get('encrypted_observation_sha256')==sha(archive),'KIS_ARCHIVE_HASH_MISMATCH')
+              state='HOLD_KIS_ENCRYPTED_FULL_SCOPE_ONLY' if s['state']=='KIS_BROKER_COLLECTION_COMPLETE' else 'HOLD_KIS_PARTIAL_FULL_SCOPE_ONLY'
+              return state,[status,archive]
           
           def evaluate(r,b,day,engine):
               c=r['code']; close=num(r['close_krw']);grade=r['grade_research_only']
@@ -168,10 +176,12 @@ jobs:
               if os.environ.get('GITHUB_EVENT_NAME')=='workflow_run':
                   if not marker.is_file():print('STAGE5_SKIP_NO_REGRADE_RESULT');return
                   require(read(marker)==s,'UPSTREAM_RESULT_CHANGED')
-              q,rows,evidence,provenance=check_queue(s,day,markets); bp,brows=broker_snapshot(day)
+              q,rows,evidence,provenance=check_queue(s,day,markets); kis_state,kis_sources=broker_snapshot(day)
               source={str(p.relative_to(ROOT)):sha(p) for p in (DATA/'summary.json',DATA/'latest.csv',BASE/'latest_status.json',q,evidence,ROOT/'scripts/krx_v5_r14_grade_engine.py')}
-              if bp:source[str(bp.relative_to(ROOT))]=sha(bp)
-              results=[evaluate(r,brows.get(c),day,engine) for c,r in sorted(rows.items())];ready=[r for r in results if r['state']=='KIS_CLOSE_MATCH_RESEARCH_ONLY']
+              for bp in kis_sources:source[str(bp.relative_to(ROOT))]=sha(bp)
+              results=[evaluate(r,None,day,engine) for c,r in sorted(rows.items())]
+              for r in results:r['state']=kis_state
+              ready=[] # The encrypted full-scope evaluator is authoritative for KIS comparison.
               # Freeze only live, new previous-session cohorts; never create historical recommendations.
               cohort_path=OUT/'cohorts'/f'{day}.json';fresh=day==cal.previous_session(str(today)).strftime('%Y%m%d')
               if ready and fresh and not cohort_path.exists():
@@ -184,7 +194,7 @@ jobs:
               tracks=[]
               for p in sorted((OUT/'cohorts').glob('*.json')):
                   c=read(p);require(c.get('research_only') is True and c.get('investment_decisions_authorized') is False,'INVALID_COHORT');tracks+=performance(c,day,cal,prices)
-              report={'state':'STAGE5_RESEARCH_INTEGRATED','market_date':day,'market_rows':len(markets),'candidate_rows':len(results),'market_provenance':provenance,'candidate_market_source':str(evidence.relative_to(ROOT)),'research_reference_rows':len(ready),'candidate_states':dict(Counter(r['state'] for r in results)),'source_sha256':source,'cohort_exists':cohort_path.exists(),'tracked_rows':len(tracks),'official_krx_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'external_financial_api_calls':0,'notes':['KIS observation and KRX official valuation are distinct. Matching close does not prove PER/PBR effective date.','Illustrative reference uses existing R14 model, not a certified fair price or buy instruction.','Performance uses unadjusted closes, first session strictly after publication as baseline; not total return or executed trades. Missing exact session remains missing.']}
+              report={'state':'STAGE5_RESEARCH_INTEGRATED','market_date':day,'market_rows':len(markets),'candidate_rows':len(results),'market_provenance':provenance,'candidate_market_source':str(evidence.relative_to(ROOT)),'research_reference_rows':len(ready),'candidate_states':dict(Counter(r['state'] for r in results)),'kis_archive_state':kis_state,'authoritative_kis_research_status_path':'data/v5_full_research/latest_status.json','source_sha256':source,'cohort_exists':cohort_path.exists(),'tracked_rows':len(tracks),'official_krx_per_pbr_verified':False,'financial_disclosure_asof_verified':False,'share_class_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'external_financial_api_calls':0,'notes':['KIS observation and KRX official valuation are distinct. Matching close does not prove PER/PBR effective date.','Illustrative reference uses existing R14 model, not a certified fair price or buy instruction.','Performance uses unadjusted closes, first session strictly after publication as baseline; not total return or executed trades. Missing exact session remains missing.']}
               snapshot={**report,'candidates':results,'performance':tracks}; b=payload(snapshot);version=hashlib.sha256(b).hexdigest();path=OUT/'sessions'/day/version/'research.json';write(path,b,immutable=True)
               report['snapshot_path']=str(path.relative_to(ROOT));report['snapshot_sha256']=sha(path);write(OUT/'latest_status.json',payload(report))
               require(all(sha(ROOT/p)==h for p,h in source.items()),'SOURCE_MUTATED')
