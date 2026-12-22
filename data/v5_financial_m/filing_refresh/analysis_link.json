@@ -3012,7 +3012,7 @@
       "filing_date": "20261221",
       "period": "annual",
       "receipt": "20261221000009",
-      "result": "APPLY_NEWER_THAN_LEGACY_FETCH",
+      "result": "ALREADY_LINKED",
       "year": 2025
     },
     "158430:2024:annual": {
@@ -5050,8 +5050,8 @@
       "year": 2026
     }
   },
-  "filing_inventory_complete": true,
-  "filing_refresh_error": false,
+  "filing_inventory_complete": false,
+  "filing_refresh_error": true,
   "filing_scanned_through": "20261221",
   "final_buy_signals": 0,
   "financial_disclosure_asof_verified": false,
@@ -11923,7 +11923,7 @@
   },
   "investment_decisions_authorized": false,
   "legacy_ttm_cumulative_verified": false,
-  "market_date": "20261221",
+  "market_date": "20261222",
   "schema": 1,
   "strict_ttm": {
     "000020": {
