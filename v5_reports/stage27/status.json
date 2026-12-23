@@ -1,12 +1,12 @@
 {
   "stage": 27,
   "status": "TRACKING",
-  "generated_utc": "2026-12-23T20:11:59.513738+00:00",
-  "market_date": "20261222",
+  "generated_utc": "2026-12-23T23:36:30.541777+00:00",
+  "market_date": "20261223",
   "evaluation_date_kst": "20261224",
-  "r14_price_source_market_date": "20261222",
-  "triggered_by": "schedule",
-  "source_r14_run_id": "",
+  "r14_price_source_market_date": "20261223",
+  "triggered_by": "workflow_run",
+  "source_r14_run_id": "51464673312",
   "new_signals": 0,
   "stage26_new_signals": 0,
   "r14_new_research_cohorts": 0,
@@ -15,10 +15,10 @@
   "legacy_v_g_vg_events_total": 25,
   "ledger_events": 2268,
   "prior_ledger_events": 2268,
-  "matured_horizon_observations": 3199,
+  "matured_horizon_observations": 3688,
   "horizon_status_counts": {
-    "MATURED": 3199,
-    "PENDING_HISTORY": 3605
+    "MATURED": 3688,
+    "PENDING_HISTORY": 3116
   },
   "historical_tickers": 2803,
   "historical_market_sessions": 70,
