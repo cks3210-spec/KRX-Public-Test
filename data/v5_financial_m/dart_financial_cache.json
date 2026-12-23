@@ -15854,8 +15854,9 @@
       "profit": 63818016182,
       "revenue": 2174483568714
     },
+    "amount_basis": "ANNUAL",
+    "archive_observed_market_date": "20261223",
     "corp_code": "00153861",
-    "fetched_utc": "2026-11-19T21:00:00.970412+00:00",
     "fs_div": "CFS",
     "matched_accounts": {
       "assets": 1,
@@ -15864,8 +15865,14 @@
       "profit": 1,
       "revenue": 1
     },
+    "point_in_time_verified": false,
+    "receipt": "20260318001574",
     "records_seen": 402,
+    "repair_source": "EXACT_RECEIPT_ARCHIVE",
     "report": "annual",
+    "source_archive": "data/v5_financial_m/filing_refresh/raw/20260318001574_CFS.json.gz",
+    "source_archive_sha256": "1a7ae11a50323d286d874b7a26308da28ce7a850c4ab4107849f4317fb5f160f",
+    "source_receipt_date": "20260318",
     "status": "000",
     "year": 2025
   },
