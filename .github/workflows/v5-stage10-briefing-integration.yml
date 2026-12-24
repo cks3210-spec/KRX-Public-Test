@@ -39,12 +39,33 @@ jobs:
               if not re.fullmatch(r'[0-9a-f]{64}',str(full.get('input_fingerprint',''))) or not re.fullmatch(r'[0-9a-f]{40}',str(full.get('source_commit',''))) or not str(full.get('run_id','')).isdigit():return 'HOLD_FULL_PROVENANCE_MISSING'
               if type(full.get('same_date_complete_kis')) is not bool:return 'HOLD_KIS_COMPLETENESS_UNKNOWN'
               return 'RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD'
+          def dart_grade_coverage(full):
+              stages=full.get('stage_counts',{})
+              if not isinstance(stages,dict):raise ValueError('INVALID_STAGE_COUNTS')
+              keys=('dart_verified_research_grade_counts','dart_verified_research_states','dart_reported_eps_states','dart_bps_states','dart_kis_comparison_states')
+              if not any(k in stages for k in keys):return {'state':'NOT_YET_EVALUATED','verified_research_ab_count':None}
+              count_maps={}
+              for k in keys:
+                  values=stages.get(k)
+                  if not isinstance(values,dict) or any(not isinstance(n,str) or not re.fullmatch(r'[A-Z0-9_]+',n) or type(v) is not int or v<0 for n,v in values.items()):raise ValueError('INVALID_DART_AGGREGATE')
+                  count_maps[k]=values
+              grades=count_maps[keys[0]];states=count_maps[keys[1]];n=full.get('market_rows')
+              total=sum(grades.values())
+              if set(grades)-{'A','B'} or type(n) is not int or n<0 or sum(states.values())!=n or states.get('DART_SOURCE_VALIDATED_RESEARCH_AB',0)!=total or any(sum(v.values())>n for v in count_maps.values()):raise ValueError('INCONSISTENT_DART_AGGREGATE')
+              return {'state':'DART_RESEARCH_GRADE_EVALUATED','verified_research_ab_count':total,'grade_counts':{'A':grades.get('A',0),'B':grades.get('B',0)},'validation_states':states,'reported_eps_states':count_maps[keys[2]],'bps_states':count_maps[keys[3]],'kis_comparison_states':count_maps[keys[4]],'investment_decisions_authorized':False}
           fixture={'market_date':'20261201','state':'FULL_SCOPE_RESEARCH_ONLY','investment_decisions_authorized':False,'final_ab_count':0,'final_buy_signals':0,'input_fingerprint':'a'*64,'source_commit':'b'*40,'run_id':'1','same_date_complete_kis':False}
           assert bridge('20261201','20261201',fixture)=='RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD'
           assert bridge('20261202','20261201',fixture).startswith('HOLD_')
           assert bridge('20261201','20261201',{**fixture,'final_buy_signals':1}).startswith('HOLD_')
           assert bridge('20261201','20261201',{**fixture,'same_date_complete_kis':None}).startswith('HOLD_')
-          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 4')
+          assert dart_grade_coverage(fixture)['verified_research_ab_count'] is None
+          validated={**fixture,'market_rows':4,'stage_counts':{'dart_verified_research_grade_counts':{'A':1,'B':2},'dart_verified_research_states':{'DART_SOURCE_VALIDATED_RESEARCH_AB':3,'HOLD_DART_ANNUAL_RECEIPT':1},'dart_reported_eps_states':{'DART_ANNUAL_BASIC_EPS_POSITIVE':3},'dart_bps_states':{'DART_PERIOD_END_BPS_AND_KRX_CAP_RECONCILED':3},'dart_kis_comparison_states':{'KIS_BASIS_UNAVAILABLE':3}}}
+          assert dart_grade_coverage(validated)['verified_research_ab_count']==3 and dart_grade_coverage(validated)['investment_decisions_authorized'] is False
+          try:dart_grade_coverage({**validated,'market_rows':3})
+          except ValueError:pass
+          else:raise AssertionError('bad DART aggregate accepted')
+          assert dart_grade_coverage({**validated,'stage_counts':{**validated['stage_counts'],'dart_verified_research_grade_counts':{},'dart_verified_research_states':{'HOLD_DART_ANNUAL_RECEIPT':4}}})['verified_research_ab_count']==0
+          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 8')
           if os.environ.get('BRIDGE_SELF_TEST')=='1':raise SystemExit(0)
           now=dt.datetime.now(ZoneInfo('Asia/Seoul')); today=now.date()
           cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
@@ -52,9 +73,14 @@ jobs:
           day=cal.previous_session(str(today)).strftime('%Y%m%d')
           market=read(Path('data/summary.json'))['latest_trading_date']; source=Path('data/v5_full_research/latest_status.json')
           full=read(source) if source.is_file() else {}; state=bridge(day,market,full)
-          out={'schema_version':2,'state':state,'market_date':market,'expected_market_date':day,'evaluation_date_kst':now.strftime('%Y%m%d'),'generated_kst':now.isoformat(),'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'run_id':os.environ['GITHUB_RUN_ID'],'candidates':[],'verified_fair_prices':0,'final_buy_signals':0,'final_sell_signals':0,'investment_decisions_authorized':False,'financial_api_calls':0,'intraday_prices_verified':False,'blockers':[] if state.startswith('RESEARCH_') else [state],'notes':['Full scope aggregate only; provisional counts not investment grades.']}
+          out={'schema_version':2,'state':state,'market_date':market,'expected_market_date':day,'evaluation_date_kst':now.strftime('%Y%m%d'),'generated_kst':now.isoformat(),'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'run_id':os.environ['GITHUB_RUN_ID'],'candidates':[],'verified_fair_prices':0,'final_buy_signals':0,'final_sell_signals':0,'investment_decisions_authorized':False,'financial_api_calls':0,'intraday_prices_verified':False,'blockers':[] if state.startswith('RESEARCH_') else [state],'notes':['Full scope aggregate only; provisional counts, source-validated research grades and investment authorization are distinct.']}
           if state.startswith('RESEARCH_'):
               out.update(full_research_run_id=full['run_id'],full_research_status_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),market_rows=full['market_rows'],research_grade_counts=full['research_grade_counts'],same_date_complete_kis=full['same_date_complete_kis'],share_evidence=full['share_evidence'],blockers=full['blockers'])
+              try:
+                  out['dart_verified_research']=dart_grade_coverage(full)
+              except ValueError:
+                  out['dart_verified_research']={'state':'HOLD_INVALID_DART_AGGREGATE','verified_research_ab_count':None}
+                  out['blockers']=[*out['blockers'],'HOLD_INVALID_DART_AGGREGATE']
           target=Path('data/v5_stage10/latest_status.json')
           if target.is_file():
               previous=read(target)
