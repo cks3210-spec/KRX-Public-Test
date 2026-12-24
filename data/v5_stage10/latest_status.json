@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
   "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261222",
-  "expected_market_date": "20261222",
-  "evaluation_date_kst": "20261223",
-  "generated_kst": "2026-12-23T08:38:33.041995+09:00",
-  "source_commit": "3c66f24349294f4556c211cde1905720cc3b3caf",
-  "run_id": "51199585539",
+  "market_date": "20261223",
+  "expected_market_date": "20261223",
+  "evaluation_date_kst": "20261224",
+  "generated_kst": "2026-12-24T09:53:04.309224+09:00",
+  "source_commit": "f4e1c51826b85658530d718cff39696cbde9ac1a",
+  "run_id": "51477072064",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -16,36 +16,35 @@
   "intraday_prices_verified": false,
   "blockers": [
     "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
-    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization",
-    "Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot"
+    "Reviewed screen requires external independently reviewed evidence; no automated investment authorization"
   ],
   "notes": [
     "Full scope aggregate only; provisional counts not investment grades."
   ],
-  "full_research_run_id": "51199256292",
-  "full_research_status_sha256": "5dab88e1c2253de0643cb3d40c24a6b6d675baaf9967b270fb2a1249e13084af",
-  "market_rows": 2773,
+  "full_research_run_id": "51464929422",
+  "full_research_status_sha256": "d9c799cbbb2bd556a87b9c01843f51f05c83c1d56b41742e81c1246d9bc69efe",
+  "market_rows": 2774,
   "research_grade_counts": {
     "B": 15,
     "A": 8
   },
   "same_date_complete_kis": true,
   "share_evidence": {
-    "planned_tasks": 242,
+    "planned_tasks": 244,
     "cached_tasks": 18,
-    "pending_tasks": 224,
+    "pending_tasks": 226,
     "cached_positive_evidence_tasks": 17,
     "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 224,
+    "retry_cooldown_tasks": 209,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 57,
-      "EXCLUDED_MARKET_CAP": 1439,
+      "SHARE_EVIDENCE_PLANNED": 58,
+      "EXCLUDED_MARKET_CAP": 1438,
       "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_DISCLOSURE_OR_IDENTITY": 28,
-      "HOLD_FILING_RECEIPT_MISSING": 1171,
-      "HOLD_CLASS_EVIDENCE_MISSING": 4,
-      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 7,
+      "HOLD_FILING_RECEIPT_MISSING": 1172,
+      "HOLD_CLASS_EVIDENCE_MISSING": 5,
+      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 6,
       "HOLD_CORP_OR_BASIS_MISSING": 10
     },
     "share_counts_independently_verified": false,
