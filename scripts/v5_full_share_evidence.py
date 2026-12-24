@@ -12,7 +12,7 @@ ROOT=Path.cwd().resolve()
 BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
-PARSER_VERSION=5
+PARSER_VERSION=6
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -69,7 +69,27 @@ def xml_failure_hint(text, exc):
     return 'XML_HINT_CODE4_OTHER'
 
 
-def strict_xml(raw, failure_hints=None):
+def escape_literal_text_ampersands(text):
+    """Only escape an unambiguous literal ampersand followed by whitespace in text.
+    Never touch numeric content, tags, attributes, entity names, comments or CDATA.
+    A fresh full-document strict parse is required; structural errors remain holds.
+    """
+    if re.search(r'<!\s*(?:DOCTYPE|ENTITY)\b',text,re.I):return None,0
+    markup=re.compile(r"""<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|</?[A-Za-z_:][\w.:-]*(?:[^<>'"]|"[^"<]*"|'[^'<]*')*>""",re.S)
+    parts=[];count=0;pos=0
+    while pos<len(text):
+        lt=text.find('<',pos)
+        if lt<0:lt=len(text)
+        segment,n=re.subn(r'&(?=[ \t\r\n])','&amp;',text[pos:lt])
+        parts.append(segment);count+=n
+        if lt==len(text):break
+        m=markup.match(text,lt)
+        if m is None:return None,0
+        parts.append(m.group(0));pos=m.end()
+    return (''.join(parts),count) if count else (None,0)
+
+
+def strict_xml(raw, failure_hints=None, normalization=None):
     # Never resolve external resources or expand custom entities.
     from defusedxml.common import DefusedXmlException
     from xml.etree.ElementTree import ParseError
@@ -99,8 +119,19 @@ def strict_xml(raw, failure_hints=None):
         except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
         except ParseError as exc:
             reason='XML_PARSE_CODE_'+str(exc.code);reasons.add(reason)
+            hint=xml_failure_hint(txt,exc)
             if failure_hints is not None and reason not in hints:
-                hints[reason]=xml_failure_hint(txt,exc)
+                hints[reason]=hint
+            if normalization is not None and hint=='XML_HINT_CODE4_AMPERSAND_NEAR_ERROR':
+                normalized,count=escape_literal_text_ampersands(txt)
+                if count:
+                    try:
+                        root=ET.fromstring(normalized,forbid_dtd=True,forbid_entities=True,forbid_external=True)
+                    except DefusedXmlException:raise ValueError('XML_SECURITY_BLOCK') from None
+                    except (ParseError,UnicodeError,LookupError,ValueError):pass
+                    else:
+                        normalization['literal_text_ampersands']=count
+                        return root
         except (UnicodeError,LookupError,ValueError):reasons.add('XML_ENCODING_ERROR')
     reason=sorted(reasons)[0] if reasons else 'XML_ENCODING_ERROR'
     if failure_hints is not None and hints.get(reason):failure_hints.append(hints[reason])
@@ -176,7 +207,7 @@ def weighted_candidates(blob,rc):
             status=ET.fromstring(blob).findtext('status')
             return {'state':'API_'+status if status and re.fullmatch(r'\d{3}',status) else 'DOCUMENT_NOT_ZIP'}
         except Exception:return {'state':'DOCUMENT_NOT_ZIP'}
-    candidates=[]; recovered=[]; parse_errors=0; error_types=Counter()
+    candidates=[]; recovered=[]; parse_errors=0; error_types=Counter(); normalizations=Counter()
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         files=[i for i in z.infolist() if i.filename.lower().endswith('.xml')]
         if not files or len(files)>40 or sum(i.file_size for i in files)>LIMIT:return {'state':'HOLD_DOCUMENT_SIZE'}
@@ -184,8 +215,8 @@ def weighted_candidates(blob,rc):
             try:raw=z.read(f)
             except Exception:
                 parse_errors+=1;error_types['XML_READ_ERROR']+=1;continue
-            hints=[]
-            try:root=strict_xml(raw,hints)
+            hints=[];normalized={}
+            try:root=strict_xml(raw,hints,normalized)
             except ValueError as exc:
                 parse_errors+=1;reason=str(exc);error_types[reason]+=1
                 error_types.update(hints) # Separate diagnostic hints from parse error counts.
@@ -196,10 +227,16 @@ def weighted_candidates(blob,rc):
                 continue
             except Exception:
                 parse_errors+=1;error_types['XML_READ_ERROR']+=1;continue
+            if normalized:
+                normalizations['documents']+=1
+                normalizations['literal_text_ampersands']+=normalized['literal_text_ampersands']
             for idx,row in enumerate(e for e in root.iter() if tag(e)=='TR'):
-                candidates.extend(row_candidates(row,f.filename,idx,rc))
+                rows=row_candidates(row,f.filename,idx,rc)
+                if normalized:
+                    for item in rows:item['source']='FULL_STRICT_XML_LITERAL_AMPERSAND_ESCAPE_REVIEW_ONLY'
+                candidates.extend(rows)
                 if len(candidates)>=100:return {'state':'HOLD_TOO_MANY_WEIGHTED_ROWS'}
-    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'fragment_review_rows':recovered,'xml_parse_errors':parse_errors,'xml_error_types':dict(error_types),'receipt':rc,'parser_version':PARSER_VERSION}
+    return {'state':'HOLD_XML_PARSE_INCOMPLETE' if parse_errors else 'WEIGHTED_ROWS_UNREVIEWED' if candidates else 'HOLD_NO_WEIGHTED_ROWS','rows':candidates,'fragment_review_rows':recovered,'xml_parse_errors':parse_errors,'xml_error_types':dict(error_types),'xml_normalization_counts':dict(normalizations),'receipt':rc,'parser_version':PARSER_VERSION}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -273,6 +310,13 @@ def plan_scope(scope,metrics,link,holds):
         prior=(current[0]-1,current[1]) if current else None
         selected=[k for k in (annual,current,prior) if k in candidates]
         if not selected:row['state']='HOLD_FILING_RECEIPT_MISSING';continue
+        # Do not bypass a withdrawal by selecting an older receipt. These exact
+        # periods are already held in the upstream immutable filing-link review.
+        if any(d.get('result') in ('HOLD_ANNUAL_WITHDRAWAL_REVIEW','HOLD_INTERIM_WITHDRAWAL_REVIEW')
+               and (d.get('year'),d.get('period')) in selected
+               and d.get('receipt') in candidates.get((d.get('year'),d.get('period')),set())
+               for d in by_code.get(code,[])):
+            row['state']='HOLD_DISCLOSURE_OR_IDENTITY';continue
         latest=current or annual
         for k in selected:
             rc=next(iter(candidates[k])); y,p=k
@@ -307,13 +351,25 @@ def reusable(entry,task):
     if task['kind']=='ending':return state=='ENDING_COMMON_SHARE_CANDIDATE'
     if result.get('xml_parse_errors')!=0:return False
     if state=='WEIGHTED_ROWS_UNREVIEWED':return True
-    return state=='HOLD_NO_WEIGHTED_ROWS' and result.get('parser_version') in (4,PARSER_VERSION)
+    return state=='HOLD_NO_WEIGHTED_ROWS' and result.get('parser_version') in (4,5,PARSER_VERSION)
+
+
+def ampersand_retry_supported(result):
+    # Only the newly supported lexical error warrants one early retry of a
+    # receipt with v5 metadata. Other failures retain their existing cooldown.
+    hints=result.get('xml_error_types',{})
+    return (isinstance(hints,dict) and hints.get('XML_HINT_CODE4_AMPERSAND_NEAR_ERROR',0)>0
+            and hints.get('XML_PARSE_CODE_4',0)==hints.get('XML_HINT_CODE4_AMPERSAND_NEAR_ERROR',0)
+            and not any(v for k,v in hints.items() if k not in (
+               'XML_PARSE_CODE_4','XML_HINT_CODE4_AMPERSAND_NEAR_ERROR')))
 
 
 def cooldown(entry,task,day):
     if not day or not isinstance(entry,dict) or entry.get('task')!=task:return False
     result=entry.get('result',{})
-    if result.get('last_failure_state') in ('HOLD_XML_PARSE_INCOMPLETE','HOLD_DOCUMENT_PARSE_ERROR') and result.get('parser_version',2)<PARSER_VERSION:return False
+    if result.get('last_failure_state') in ('HOLD_XML_PARSE_INCOMPLETE','HOLD_DOCUMENT_PARSE_ERROR'):
+        version=result.get('parser_version',2)
+        if version<5 or (version==5 and ampersand_retry_supported(result)):return False
     until=entry.get('retry_after_market_date','')
     return isinstance(until,str) and re.fullmatch(r'20\d{6}',until) is not None and day<until
 
@@ -345,7 +401,7 @@ def retry_metadata(task,result,previous,day):
     delay=7; repeated=False
     digest=result.get('document_sha256','')
     if task['kind']=='weighted' and state in XML_FAILURE_STATES and re.fullmatch(r'[0-9a-f]{64}',digest):
-        repeated=old_doc_state in XML_FAILURE_STATES and old_version==PARSER_VERSION and old_hash==digest
+        repeated=old_doc_state in XML_FAILURE_STATES and old_version in (5,PARSER_VERSION) and old_hash==digest
         metadata.update(document_sha256=digest,document_parser_version=PARSER_VERSION,
                         last_document_failure_state=state,
                         partial_review_rows=result.get('rows',[])+result.get('fragment_review_rows',[]))
@@ -380,6 +436,10 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
         if xml_diagnostics is not None:
             xml_diagnostics.update(result.get('xml_error_types',{}))
+            normalized=result.get('xml_normalization_counts',{})
+            if normalized:
+                xml_diagnostics['XML_LITERAL_AMPERSAND_FULL_STRICT_DOCUMENTS']+=normalized['documents']
+                xml_diagnostics['XML_LITERAL_AMPERSAND_ESCAPED_TOKENS']+=normalized['literal_text_ampersands']
             if result.get('fragment_review_rows'):
                 xml_diagnostics['STRICT_FRAGMENT_REVIEW_DOCUMENTS']+=1
                 xml_diagnostics['STRICT_FRAGMENT_REVIEW_ROWS']+=len(result['fragment_review_rows'])
@@ -412,7 +472,30 @@ def retry_diagnostic_self_test():
     assert result['state']=='HOLD_XML_PARSE_INCOMPLETE' and result['xml_error_types']['XML_HINT_CODE4_FORBIDDEN_CHARACTER_PRESENT']==1
     assert result['fragment_review_rows'][0]['numeric_cells'][0]['value']==1000
     assert collect(doc('<DOC><BAD></OTHER>'+row+'</DOC>'))['xml_error_types']['XML_HINT_CODE7_MISMATCHED_TAG']==1
-    assert collect(doc('<DOC>A & B'+row+'</DOC>'))['xml_error_types']['XML_HINT_CODE4_AMPERSAND_NEAR_ERROR']==1
+    literal=collect(doc('<DOC>A & B'+row+'</DOC>'))
+    assert literal['state']=='WEIGHTED_ROWS_UNREVIEWED' and literal['xml_parse_errors']==0
+    assert literal['xml_normalization_counts']=={'documents':1,'literal_text_ampersands':1}
+    assert literal['rows'][0]['numeric_cells'][0]['value']==1000
+    assert literal['rows'][0]['source']=='FULL_STRICT_XML_LITERAL_AMPERSAND_ESCAPE_REVIEW_ONLY'
+    # No text, digits, or XML structural errors are silently repaired.
+    original='<DOC><!--A & B--><![CDATA[C & D]]><P X="OK &amp; Y">A & B</P>'+row+'</DOC>'
+    normalized,n=escape_literal_text_ampersands(original)
+    assert n==1 and normalized==original.replace('>A & B</P>','>A &amp; B</P>')
+    assert strict_xml(original.encode(),normalization={}).find('P').text=='A & B'
+    for bad in ('<DOC>A & B<BAD></OTHER>'+row+'</DOC>',
+                '<DOC A="A & B">'+row+'</DOC>', '<DOC>A & B\x01'+row+'</DOC>',
+                '<DOC>&unknown; A & B'+row+'</DOC>',
+                '<!DOCTYPE DOC [<!ENTITY x "bad">]><DOC>&x; A & B'+row+'</DOC>'):
+        assert collect(doc(bad))['state']=='HOLD_XML_PARSE_INCOMPLETE'
+    nonnumeric=collect(doc('<DOC>A & B'+row.replace('1,000','1 & 000')+'</DOC>'))
+    assert nonnumeric['state']=='HOLD_NO_WEIGHTED_ROWS' and not nonnumeric['rows']
+    old_amp={'task':task,'result':{'last_failure_state':'HOLD_XML_PARSE_INCOMPLETE','parser_version':5,
+        'xml_error_types':{'XML_PARSE_CODE_4':1,'XML_HINT_CODE4_AMPERSAND_NEAR_ERROR':1}},'retry_after_market_date':'20270120'}
+    assert not cooldown(old_amp,task,'20261224')
+    old_mixed={**old_amp,'result':{**old_amp['result'],'xml_error_types':{**old_amp['result']['xml_error_types'],'XML_PARSE_CODE_7':1}}}
+    assert cooldown(old_mixed,task,'20261224')
+    old_fixed={**old_amp,'result':{**old_amp['result'],'parser_version':6}}
+    assert cooldown(old_fixed,task,'20261224')
     good=collect(doc('<DOC>'+row+'</DOC>'));assert reusable({'task':task,'result':good},task)
     first=retry_metadata(task,result,None,'20261216');assert first['retry_after_market_date']=='20261223' and not first['result']['unchanged_invalid_document']
     # Simulate an actual legacy v5 entry lacking new metadata fields.
@@ -450,6 +533,9 @@ def self_test():
     assert report['rows'][7]['state']=='HOLD_FILING_RECEIPT_MISSING'
     assert report['rows'][8]['state']=='EXCLUDED_MARKET_CAP'
     assert len(plan_scope(scope,metrics,{'decisions':decisions},[{'code':codes[0],'reason':'EXISTING_CORRECTION_EXCLUSION'}])[1])==24
+    k=f'{codes[0]}:2026:q3';withdrawn={**decisions,k:{**decisions[k],'result':'HOLD_INTERIM_WITHDRAWAL_REVIEW'}}
+    h,ht=plan_scope(scope,metrics,{'decisions':withdrawn},[])
+    assert h['rows'][0]['state']=='HOLD_DISCLOSURE_OR_IDENTITY' and len(ht)==24
     task=next(t for t in tasks.values() if t['kind']=='ending');rc=task['receipt']
     data={'status':'000','list':[{'se':'보통주','corp_code':task['corp_code'],'rcept_no':rc,'istc_totqy':'100','tesstk_co':'5','distb_stock_co':'95','stlm_dt':'2026-09-30'}]}
     result=ending(data,task['corp_code'],rc,task['year'],task['period']);assert result['ending_common_shares']==95
@@ -515,6 +601,7 @@ def self_test():
     assert not recover_row_fragments(('<!DOCTYPE DOC [<!ENTITY x "bad">]>'+row).encode(),'bad.xml',rc)
     assert not recover_row_fragments(('<TR>'+row+'</TR>').encode(),'bad.xml',rc)
     assert reusable({**old,'result':{**old['result'],'parser_version':4}},old['task'])
+    assert reusable({**old,'result':{**old['result'],'parser_version':5}},old['task'])
     print('SHARE_XML_FRAGMENT_REVIEW_SELF_TEST_PASS 7')
 
     client=Client('fixture',200,4500)
