@@ -1,6 +1,6 @@
 {
   "market_date": "20261223",
-  "state": "ATTEMPT_RESERVED",
+  "state": "ATTEMPT_FINISHED",
   "max_calls": 36,
   "prior_api_calls": 164,
   "history": [
@@ -20,5 +20,28 @@
     }
   ],
   "run_id": "51501600413",
-  "reserved_kst": "2026-12-24T12:35:15.677182+09:00"
+  "reserved_kst": "2026-12-24T12:35:15.677182+09:00",
+  "planned_tasks": 244,
+  "api_calls": 17,
+  "cache_updates": 0,
+  "collection_counts": {
+    "CACHE_REUSED": 18,
+    "PENDING_RETRY_COOLDOWN": 209,
+    "HOLD_XML_PARSE_INCOMPLETE": 17
+  },
+  "collection_stop_reason": "NO_BUDGET_PENDING_TASKS",
+  "collection_time_budget_seconds": 4500,
+  "collection_elapsed_seconds": 243.8,
+  "xml_error_types": {
+    "XML_PARSE_CODE_7": 4,
+    "XML_HINT_CODE7_MISMATCHED_TAG": 4,
+    "XML_PARSE_CODE_4": 19,
+    "XML_HINT_CODE4_AMPERSAND_NEAR_ERROR": 14,
+    "STRICT_FRAGMENT_REVIEW_DOCUMENTS": 17,
+    "STRICT_FRAGMENT_REVIEW_ROWS": 102,
+    "XML_UNCHANGED_INVALID_RESPONSE_DEFERRED_28D": 17,
+    "XML_HINT_CODE4_OTHER": 5
+  },
+  "parser_version": 5,
+  "cumulative_api_calls": 181
 }
