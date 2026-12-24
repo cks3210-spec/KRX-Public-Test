@@ -139,7 +139,7 @@
     "pending_tasks": 226,
     "cached_positive_evidence_tasks": 17,
     "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 226,
+    "retry_cooldown_tasks": 120,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
       "SHARE_EVIDENCE_PLANNED": 58,
@@ -164,8 +164,8 @@
     "official_ratios_verified": false
   },
   "schema_version": 1,
-  "input_fingerprint": "48117ba6dc1707f4c7923dca0da39e252350ba5a601689ea8e990bfbf6ba412d",
-  "run_id": "51501600551",
-  "source_commit": "31cd40d13f9719b83fcda5c1a91a24fd7207f866",
-  "generated_kst": "2026-12-24T12:39:54.363958+09:00"
+  "input_fingerprint": "9d91a3b30493a306dbb92f8bda8806d8e69f1fef64a071587a1b8cf3691c7117",
+  "run_id": "51591135269",
+  "source_commit": "79ef51ad01216245acb4bf58ba15d819581f2b75",
+  "generated_kst": "2026-12-24T22:06:36.253174+09:00"
 }
