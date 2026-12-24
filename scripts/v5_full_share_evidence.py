@@ -39,7 +39,17 @@ def ending(data,corp,rc,year,period):
     except (KeyError,TypeError,ValueError):return {'state':'HOLD_PERIOD_DATE'}
     expected={'annual':'12-31','q1':'03-31','half':'06-30','q3':'09-30'}[period]
     if d.isoformat()!=year+'-'+expected:return {'state':'HOLD_PERIOD_DATE'}
-    return {'state':'ENDING_COMMON_SHARE_CANDIDATE','issued':issued,'treasury':treasury,'ending_common_shares':dist,'equity_date':d.isoformat(),'receipt':rc,'source':'stockTotqySttus'}
+    # Exact same receipt/period total must equal common stock. Never infer zero
+    # from blank or dash; do not certify a missing total or a non-common class.
+    proof='HOLD_TOTAL_OR_OTHER_CLASS_UNCONFIRMED'
+    def qty(x):return tuple(number(x.get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co'))
+    cls=lambda x:re.sub(r'\s+','',str(x.get('se','')))
+    bound=all(x.get('corp_code')==corp and x.get('rcept_no')==rc and x.get('stlm_dt')==d.isoformat() for x in rows)
+    totals=[x for x in rows if cls(x) in ('합계','총계','계')]
+    others=[x for x in rows if cls(x) not in ('보통주','보통주식','합계','총계','계')]
+    if bound and len(totals)==1 and qty(totals[0])==(issued,treasury,dist) and all(qty(x)==(0,0,0) for x in others):
+        proof='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+    return {'state':'ENDING_COMMON_SHARE_CANDIDATE','issued':issued,'treasury':treasury,'ending_common_shares':dist,'equity_date':d.isoformat(),'receipt':rc,'source':'stockTotqySttus','capital_structure_state':proof}
 
 def tag(x):return x.tag.split('}')[-1].upper() if isinstance(x.tag,str) else ''
 def norm(s):return re.sub(r'\s+','',s).lower()
@@ -283,8 +293,8 @@ ELIGIBLE='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'
 CACHE_REL='data/v5_share_evidence/cache.aes'
 
 
-def plan_scope(scope,metrics,link,holds):
-    universe=validate_scope(scope);day=scope['market_date'];met=index(metrics,'code');held=index(holds,'code')
+def plan_scope(scope,metrics,link,holds,annual_ending_codes=None):
+    universe=validate_scope(scope);day=scope['market_date'];met=index(metrics,'code');held=index(holds,'code');annual_ending_codes=annual_ending_codes or set()
     require(set(met)==set(universe) and all(m['market_date']==day for m in met.values()),'METRICS_SCOPE_MISMATCH')
     by_code={}
     for k,d in link['decisions'].items():
@@ -320,7 +330,8 @@ def plan_scope(scope,metrics,link,holds):
         latest=current or annual
         for k in selected:
             rc=next(iter(candidates[k])); y,p=k
-            for kind in (['weighted','ending'] if k==latest else ['weighted']):
+            kinds=['weighted','ending'] if k==latest or (k==annual and code in annual_ending_codes) else ['weighted']
+            for kind in kinds:
                 task={'code':code,'corp_code':corp,'fs_div':basis,'receipt':rc,'year':str(y),'period':p,'kind':kind}
                 tid=':'.join(task[x] for x in ('code','corp_code','fs_div','receipt','kind'))
                 tasks[tid]=task;row['task_ids'].append(tid)
@@ -421,16 +432,40 @@ def retry_metadata(task,result,previous,day):
     return {'task':task,'result':metadata,'retry_after_market_date':retry.strftime('%Y%m%d')}
 
 
-def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
-    counts=Counter();changed=metadata=0
+def priority_research_codes(scope,metrics,links):
+    # Reuse the existing score, not a new screen or a permanent scope reduction.
+    from v5_full_grade_strategy import research_score
+    met=index(metrics,'code'); result=set()
+    for sc in scope['rows']:
+        code=sc['code'];m=met[code]
+        if sc['scope_state']!=ELIGIBLE:continue
+        rec=links['strict_ttm'].get(code,{})
+        a=links['inputs'].get(f"{code}:{m.get('year')}:annual",{})
+        ac=a.get('accounts',{})
+        try:
+            if a.get('receipt')!=m.get('annual_receipt') or rec.get('receipts',[None])[0]!=a.get('receipt') or rec.get('fs_div')!='CFS':continue
+            # Scope deliberately stores eligibility, not capitalisation; the metrics
+            # carry market cap only if provided. Use the exact market CSV in main.
+            cap=m.get('_priority_market_cap')
+            scored,_=research_score(cap,ac.get('profit'),rec.get('ttm_profit'),ac.get('equity'),ac.get('previous_equity'),ac.get('assets'),ac.get('liabilities'))
+            if scored and sum(scored['score_parts'][k] for k in ('roe','owner_equity_leverage','ttm_vs_annual'))>=40:result.add(code)
+        except (TypeError,ValueError,IndexError):continue
+    return result
+
+
+def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,priority_codes=None):
+    counts=Counter();changed=metadata=0;priority_codes=priority_codes or set()
     def priority(item):
         tid,task=item; prior=entries.get(tid,{})
         prior=prior if isinstance(prior,dict) else {}
         info=prior.get('result',{});info=info if isinstance(info,dict) else {}
         known=prior.get('task')==task and info.get('last_document_failure_state',info.get('last_failure_state')) in XML_FAILURE_STATES
-        return (task['kind']!='ending',known,tid)
+        return (task['kind']!='ending',task['code'] not in priority_codes,known,tid)
     for tid,task in sorted(tasks.items(),key=priority):
-        if reusable(entries.get(tid),task):counts['CACHE_REUSED']+=1;continue
+        old=entries.get(tid);old_ok=reusable(old,task)
+        upgrade=bool(old_ok and day and task['kind']=='ending' and task['code'] in priority_codes
+            and 'capital_structure_state' not in old['result'] and not old.get('capital_structure_upgrade_attempted'))
+        if old_ok and not upgrade:counts['CACHE_REUSED']+=1;continue
         if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
@@ -447,6 +482,17 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None):
         # Only valid immutable results count as evidence cache updates. A failed/ambiguous
         # response stores retry metadata only, never substitutes for evidence.
         entry={'task':task,'result':result}
+        if upgrade:
+            # A one-time proof upgrade of a legacy positive candidate cannot erase
+            # or change its existing common numbers. No repeat on the same receipt.
+            if client.calls==before:continue
+            fields=('issued','treasury','ending_common_shares','receipt','equity_date')
+            same=all(result.get(k)==old['result'].get(k) for k in fields)
+            if reusable(entry,task) and same:
+                entries[tid]={**entry,'capital_structure_upgrade_attempted':True};changed+=1
+            else:
+                entries[tid]={**old,'capital_structure_upgrade_attempted':True};metadata+=1
+            save_cache(path,entries,key);continue
         if reusable(entry,task):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
@@ -539,6 +585,34 @@ def self_test():
     task=next(t for t in tasks.values() if t['kind']=='ending');rc=task['receipt']
     data={'status':'000','list':[{'se':'보통주','corp_code':task['corp_code'],'rcept_no':rc,'istc_totqy':'100','tesstk_co':'5','distb_stock_co':'95','stlm_dt':'2026-09-30'}]}
     result=ending(data,task['corp_code'],rc,task['year'],task['period']);assert result['ending_common_shares']==95
+    assert result['capital_structure_state']=='HOLD_TOTAL_OR_OTHER_CLASS_UNCONFIRMED'
+    drow=data['list'][0]; total={**drow,'se':'합계'}
+    proof=ending({'status':'000','list':[drow,total]},task['corp_code'],rc,task['year'],task['period'])
+    assert proof['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+    other={**drow,'se':'우선주','istc_totqy':'1','tesstk_co':'0','distb_stock_co':'1'}
+    assert ending({'status':'000','list':[drow,total,other]},task['corp_code'],rc,task['year'],task['period'])['capital_structure_state'].startswith('HOLD_')
+    assert ending({'status':'000','list':[drow,{**total,'rcept_no':'20261114000001'}]},task['corp_code'],rc,task['year'],task['period'])['capital_structure_state'].startswith('HOLD_')
+    from tempfile import TemporaryDirectory
+    legacy_result={k:v for k,v in result.items() if k!='capital_structure_state'}
+    class Upgrade:
+        def __init__(self,body):self.calls=0;self.limit=1;self.stop=False;self.deadline=time.monotonic()+10;self.body=body
+        def get(self,*args):self.calls+=1;return self.body
+        def observe(self,*args):pass
+    with TemporaryDirectory() as tmp:
+        cache=Path(tmp)/'cache.aes';key='01'*32
+        entries={'x':{'task':task,'result':legacy_result}}
+        clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}))
+        run_collection({'x':task},entries,clt,cache,key,day,priority_codes={task['code']})
+        assert clt.calls==1 and entries['x']['result']['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+        assert entries['x']['capital_structure_upgrade_attempted']
+        failed={'x':{'task':task,'result':legacy_result}}
+        clt=Upgrade(None);run_collection({'x':task},failed,clt,cache,key,day,priority_codes={task['code']})
+        assert failed['x']['result']==legacy_result and failed['x']['capital_structure_upgrade_attempted']
+        clt=Upgrade(None);run_collection({'x':task},failed,clt,cache,key,day,priority_codes={task['code']})
+        assert clt.calls==0
+    _,extra=plan_scope(scope,metrics,{'decisions':decisions},[],{codes[0]})
+    assert len(extra)==len(tasks)+1 and any(t['code']==codes[0] and t['kind']=='ending' and t['period']=='annual' for t in extra.values())
+    print('COMMON_ONLY_TOTAL_PROOF_SELF_TEST_PASS')
     assert ending(data,task['corp_code'],'20261114000001',task['year'],task['period'])['state'].startswith('HOLD')
     entry={'task':task,'result':result};assert reusable(entry,task) and not reusable(entry,{**task,'receipt':'20261114000001'})
     with TemporaryDirectory() as d:
@@ -624,12 +698,17 @@ def main():
     if a.self_test:self_test();return
     require(1<=a.max_calls<=MAX_CALLS,'INVALID_API_BUDGET')
     require(0<=a.max_seconds<=4500,'INVALID_COLLECTION_SECONDS')
-    scope,metrics,link,holds,hashes=load_sources(a.root);report,tasks=plan_scope(scope,metrics,link,holds)
+    scope,metrics,link,holds,hashes=load_sources(a.root)
+    from v5_full_financial_evaluation import csv_rows
+    market=index(csv_rows(a.root/'data/latest.csv'),'ISU_CD')
+    priority_codes=priority_research_codes(scope,[{**m,'_priority_market_cap':market[m['code']]['MKTCAP']} for m in metrics],link)
+    report,tasks=plan_scope(scope,metrics,link,holds,priority_codes)
     path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={};xml_diagnostics=Counter()
     stop_reason='PLAN_ONLY';effective_seconds=0;started=time.monotonic()
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
+        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics,priority_codes);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
+        report['priority_research_codes']=len(priority_codes)
     report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect;report['xml_error_types']=dict(xml_diagnostics);report['parser_version']=PARSER_VERSION
     report.update(collection_stop_reason=stop_reason,collection_time_budget_seconds=effective_seconds,collection_elapsed_seconds=round(time.monotonic()-started,1))
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
