@@ -46,8 +46,8 @@ def write_snapshot(p,s,key):
     with p.open('xb') as f:f.write(raw)
 
 
-def share_coverage(scope,metrics,links,holds,entries):
-    report,tasks=plan_scope(scope,metrics,links,holds);validate_stage(scope,report)
+def share_coverage(scope,metrics,links,holds,entries,priority_codes=None):
+    report,tasks=plan_scope(scope,metrics,links,holds,priority_codes);validate_stage(scope,report)
     counts=Counter(); complete=0
     for row in report['rows']:
         ids=row['task_ids']; n=sum(reusable(entries.get(t),tasks[t]) for t in ids)
@@ -95,16 +95,188 @@ def krx_close_ratio_research(scope, market, archive):
     return out
 
 
-def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_state,entries,source_hashes=None,reviews=None,available_date=None):
+def exact_dart_archive(root,source,day,hashes):
+    """Read an existing immutable financial archive, never the network."""
+    if root is None:return None
+    try:
+        rc=source.get('receipt');period=source.get('period');year=source.get('year');corp=source.get('corp_code')
+        if not (isinstance(rc,str) and re.fullmatch(r'\d{14}',rc) and rc[:8]<=day and source.get('available_not_before','99999999')<=day
+                and source.get('fs_div')=='CFS' and type(year) is int and period in ('annual','q1','half','q3')):return None
+        folder=(root/'data/v5_financial_m/filing_refresh/raw').resolve()
+        p=(root/source['archive']).resolve()
+        if not p.is_relative_to(folder) or p.name!=rc+'_CFS.json.gz' or not p.is_file() or p.stat().st_size>20*1024*1024:return None
+        h=file_sha(p)
+        if h!=source.get('sha256'):return None
+        with gzip.open(p,'rb') as f:b=f.read(20*1024*1024+1)
+        if len(b)>20*1024*1024:return None
+        payload=json.loads(b);raw=payload['raw'];norm=payload['normalized'];rows=raw['list']
+        rc_code={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}[period]
+        expected=(rc,corp,year,period)
+        if (payload.get('receipt'),payload.get('corp_code'),int(payload.get('year')),payload.get('period'))!=expected:return None
+        if payload.get('source')!='OpenDART fnlttSinglAcntAll' or raw.get('status')!='000' or norm.get('status')!='000':return None
+        if not (norm.get('receipt')==rc and norm.get('corp_code')==corp and norm.get('fs_div')=='CFS' and int(norm.get('year'))==year
+                and norm.get('report')==period and norm.get('amount_basis')==source.get('amount_basis') and norm.get('accounts')==source.get('accounts')):return None
+        if not (isinstance(rows,list) and rows and all(isinstance(r,dict) and r.get('rcept_no')==rc and r.get('corp_code')==corp and str(r.get('bsns_year'))==str(year) and r.get('reprt_code')==rc_code for r in rows)):return None
+        if file_sha(p)!=h:return None
+        hashes[str(p.relative_to(root))]=h
+        return rows
+    except (OSError,ValueError,KeyError,TypeError,EOFError):return None
+
+
+def direct_annual_eps(rows):
+    """Only explicitly reported basic EPS, annual consolidated KRW, not diluted."""
+    from decimal import Decimal as D
+    if rows is None:return None,'HOLD_DART_ARCHIVE_INTEGRITY'
+    hits=[r for r in rows if r.get('account_id') in ('ifrs-full_BasicEarningsLossPerShare','ifrs_BasicEarningsLossPerShare') and r.get('sj_div') in ('IS','CIS')]
+    if not hits:return None,'HOLD_REPORTED_BASIC_EPS_MISSING'
+    vals=[]
+    for r in hits:
+        a=str(r.get('thstrm_amount','')).replace(',','').strip()
+        if r.get('currency')!='KRW' or not re.fullmatch(r'-?\d+(?:\.\d+)?',a):return None,'HOLD_BASIC_EPS_UNIT_OR_VALUE'
+        vals.append(D(a))
+    if len(set(vals))!=1:return None,'HOLD_CONFLICTING_BASIC_EPS'
+    return vals[0],'DART_ANNUAL_BASIC_EPS_POSITIVE' if vals[0]>0 else 'DART_ANNUAL_BASIC_EPS_NONPOSITIVE'
+
+
+def direct_owner_equity(rows):
+    from decimal import Decimal as D
+    if rows is None:return None
+    hits=[r for r in rows if r.get('account_id') in ('ifrs-full_EquityAttributableToOwnersOfParent','ifrs_EquityAttributableToOwnersOfParent') and r.get('sj_div')=='BS']
+    vals=[]
+    for r in hits:
+        a=str(r.get('thstrm_amount','')).replace(',','').strip()
+        if r.get('currency')!='KRW' or not re.fullmatch(r'-?\d+(?:\.\d+)?',a):return None
+        vals.append(D(a))
+    return vals[0] if vals and len(set(vals))==1 else None
+
+
+def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes):
+    """A filing-based screening grade, distinct from trading authorization and
+    an external reviewer attestation. No provider ratio is an official KRX ratio.
+    Raw values exist only in the authenticated encrypted snapshot.
+    """
+    from decimal import Decimal as D, ROUND_FLOOR
+    from v5_evaluation_scope import validate_scope
+    from v5_full_ratio_evidence import share_result,period_end
+    universe=validate_scope(scope);day=scope['market_date']
+    for r in (financial,grade):validate_stage(scope,r)
+    fi=index(financial['rows'],'code'); gr=index(grade['rows'],'code'); mr=index(market,'ISU_CD'); mt=index(metrics,'code')
+    require(set(mr)==set(mt)==set(universe) and all(x['BAS_DD']==day for x in market),'DART_RESEARCH_SCOPE')
+    # Any candidate that could reach B with verified valuation points, even
+    # when the old market-cap proxy gave a lower grade.
+    priority_codes={r['code'] for r in grade['rows']
+                    if isinstance(r.get('score_parts'),dict)
+                    and sum(r['score_parts'].get(k,0) for k in ('roe','owner_equity_leverage','ttm_vs_annual'))>=40}
+    _,tasks=plan_scope(scope,metrics,links,holds,priority_codes)
+    inventory=(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'))
+    obs=archive.get('observations',{}) if archive and archive.get('state')=='KIS_BROKER_COLLECTION_COMPLETE' and archive.get('observation_session')==day else {}
+    rows=[];eps_states=Counter();bps_states=Counter();counts=Counter();comparisons=Counter()
+    def exact(code,rc):
+        hits=[x for k,x in links['inputs'].items() if k.split(':')[0]==code and x.get('receipt')==rc and x.get('fs_div')=='CFS' and x.get('corp_code')==mt[code].get('corp_code') and links['decisions'].get(k,{}).get('receipt')==rc and not str(links['decisions'][k].get('result','')).startswith('HOLD_')]
+        return hits[0] if len(hits)==1 else None
+    for code,sc in sorted(universe.items()):
+        r={'code':code,'market_date':day,'state':sc['scope_state'],'verified_research_grade':None,'investment_authorized':False,'buy_signal':False,'official_krx_ratios_verified':False}
+        rows.append(r)
+        if sc['scope_state']!='EVALUATE_COMMON_STOCK_RESEARCH_ONLY':continue
+        f=fi[code];g=gr[code];a=exact(code,f.get('annual_receipt')) if f.get('annual_receipt') else None
+        r['state']='HOLD_DART_ANNUAL_RECEIPT'
+        years={int(day[:4])-1}
+        if day[4:]<='0331':years.add(int(day[:4])-2)
+        if not a or a.get('period')!='annual' or a.get('year') not in years or a.get('amount_basis')!='ANNUAL':continue
+        if any(k.split(':')[0]==code and x.get('period')=='annual' and type(x.get('year')) is int and x['year']>a['year'] for k,x in links['decisions'].items()):continue
+        eps,est=direct_annual_eps(exact_dart_archive(root,a,day,source_hashes));r['eps_state']=est;eps_states[est]+=1
+        r['state']=est
+        if eps is None or eps<=0:continue
+        close=positive(mr[code].get('TDD_CLSPRC'));cap=positive(mr[code].get('MKTCAP'))
+        if close is None or cap is None:r['state']='HOLD_OFFICIAL_CLOSE_OR_CAP';continue
+        pe=close/eps
+        r.update(annual_per=str(pe),annual_eps=str(eps),annual_eps_receipt=a['receipt'],per_basis=str(a['year'])+'_ANNUAL_BASIC_EPS_CFS',close_krw=str(close),class_archive_date=scope.get('class_archive_date'))
+        # BPS is the latest confirmed cumulative interim balance, not a TTM EPS.
+        rec=f.get('ttm_receipts',[])
+        r['state']='HOLD_LATEST_INTERIM_RECEIPT'
+        if f.get('financial_evidence_state')!='ANNUAL_AND_TTM_LINKED_RESEARCH_ONLY' or len(rec)!=3 or rec[0]!=a['receipt']:continue
+        cur=exact(code,rec[1]);prior=exact(code,rec[2])
+        if not cur or not prior or cur.get('year')!=a['year']+1 or prior.get('year')!=a['year'] or cur.get('period')!=prior.get('period') or cur.get('period') not in ('q1','half','q3') or cur.get('amount_basis')!='CUMULATIVE_INTERIM_IS_CIS':continue
+        r['state']='HOLD_LATEST_INTERIM_ARCHIVE_INTEGRITY'
+        cur_raw=exact_dart_archive(root,cur,day,source_hashes)
+        if cur_raw is None:continue
+        et,er=share_result(tasks,entries,code,cur['receipt'],'ending')
+        r['state']='HOLD_COMMON_TOTAL_SHARE_PROOF'
+        if not et or not er or er.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or er.get('equity_date')!=period_end(et).isoformat():bps_states[r['state']]+=1;continue
+        issued,treasury,end=(er.get(k) for k in ('issued','treasury','ending_common_shares'))
+        if not (all(type(x) is int for x in (issued,treasury,end)) and issued>=end>0 and treasury>=0 and issued-treasury==end):bps_states[r['state']]+=1;continue
+        r['state']='HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION'
+        if close*D(issued)!=cap:bps_states[r['state']]+=1;continue
+        equity=positive(cur['accounts'].get('equity'))
+        r['state']='HOLD_POSITIVE_COMMON_EQUITY'
+        if equity is None:bps_states[r['state']]+=1;continue
+        if direct_owner_equity(cur_raw)!=equity:
+            r['state']='HOLD_RAW_OWNER_EQUITY_MISMATCH';bps_states[r['state']]+=1;continue
+        bps=equity/D(end);pb=close/bps;bps_states['DART_PERIOD_END_BPS_AND_KRX_CAP_RECONCILED']+=1
+        r.update(pbr=str(pb),bps=str(bps),bps_receipt=cur['receipt'],bps_asof=er['equity_date'],share_basis='PERIOD_END_COMMON_ISSUED_MINUS_TREASURY',arithmetic_source_state='DART_BASIC_EPS_COMMON_EQUITY_SHARES_KRX_CLOSE_CAP_RECONCILED')
+        # KIS is optional corroboration; its accounting period is not established.
+        # A numeric mismatch does not overwrite the DART annual or book value.
+        q=obs.get(code,{})
+        try:t=dt.datetime.fromisoformat(q['observed_at_kst']);qdate=t.utcoffset()==dt.timedelta(hours=9) and t.strftime('%Y%m%d')==day
+        except (KeyError,TypeError,ValueError):qdate=False
+        v=positive(q.get('eps'));w=positive(q.get('bps'))
+        cmp='KIS_BASIS_UNAVAILABLE'
+        if qdate and v and w:
+            cmp='KIS_NUMERIC_CORROBORATION_ONLY' if abs(v/eps-1)<=D('.05') and abs(w/bps-1)<=D('.05') else 'KIS_BASIS_UNKNOWN_OR_NUMERIC_DIFFERENCE'
+        r['kis_comparison_state']=cmp;comparisons[cmp]+=1
+        # Compare annual/current issued common shares and KRX capital as a
+        # conservative continuity check. It is NOT a corporate-action attestation.
+        at,ar=share_result(tasks,entries,code,a['receipt'],'ending')
+        r['state']='HOLD_ANNUAL_CURRENT_SHARE_CONTINUITY'
+        if not at or not ar or ar.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or ar.get('equity_date')!=period_end(at).isoformat():continue
+        ai,atr,ae=(ar.get(k) for k in ('issued','treasury','ending_common_shares'))
+        if not (all(type(x) is int for x in (ai,atr,ae)) and ai==issued and ai>=ae>0 and atr>=0 and ai-atr==ae):continue
+        r['annual_share_receipt']=a['receipt'];r['share_continuity_state']='ANNUAL_INTERIM_CURRENT_ISSUED_COMMON_COUNTS_AGREE'
+        # Require current complete disclosure inventory plus existing quality and
+        # strict TTM growth/profit evidence. Retain the existing R14 scoring thresholds.
+        r['state']='HOLD_DISCLOSURE_INVENTORY'
+        if not inventory:continue
+        r['state']='HOLD_QUALITY_OR_SCORE_EVIDENCE'
+        parts=g.get('score_parts')
+        if f['state']!='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY' or not isinstance(parts,dict) or any(type(parts.get(k)) is not int or parts[k] not in (0,15,25) for k in ('roe','owner_equity_leverage','ttm_vs_annual')):continue
+        r['state']='BELOW_DART_VALUATION_SCREEN'
+        val=25 if pe<=12 and pb<=D('1.5') else 15 if pe<=20 and pb<=3 else 0
+        if not val:continue
+        score=sum(parts[k] for k in ('roe','owner_equity_leverage','ttm_vs_annual'))+val
+        r['verified_research_score']=score
+        gg='A' if score>=85 else 'B' if score>=65 else None
+        if gg is None:r['state']='BELOW_DART_RESEARCH_B';continue
+        # Screening limit, NOT a fair price/recommendation. Annual PER and BPS
+        # reporting periods are explicitly separate; TTM profit used only for quality.
+        pem,pbm=(D(12),D('1.5')) if val==25 else (D(20),D(3))
+        r.update(state='DART_SOURCE_VALIDATED_RESEARCH_AB',verified_research_grade=gg,
+                 screening_price_ceiling_krw=str(min(pem*eps,pbm*bps).to_integral_value(rounding=ROUND_FLOOR)),
+                 screening_price_basis='EXISTING_R14_PER_PBR_THRESHOLDS_NOT_FAIR_PRICE')
+        counts[gg]+=1
+    report={'market_date':day,'scope_sha256':scope['scope_sha256'],'rows':rows,'verified_research_grade_counts':dict(counts),
+            'eps_states':dict(eps_states),'bps_states':dict(bps_states),'kis_comparison_states':dict(comparisons),
+            'investment_decisions_authorized':False,'final_buy_signals':0,'official_ratios_verified':False}
+    report['counts']=validate_stage(scope,report)
+    return report
+
+
+def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_state,entries,source_hashes=None,reviews=None,available_date=None,root=None):
     financial=evaluate(scope,metrics,links,holds)
     financial['source_sha256']=source_hashes or {}
     kis=link_kis(scope,financial,market,archive,model['sector_name'])
-    share=share_coverage(scope,metrics,links,holds,entries)
+    priority_codes=None
+    if root is not None:
+        from v5_full_share_evidence import priority_research_codes
+        market_by=index(market,'ISU_CD')
+        priority_codes=priority_research_codes(scope,[{**m,'_priority_market_cap':market_by[m['code']]['MKTCAP']} for m in metrics],links)
+    share=share_coverage(scope,metrics,links,holds,entries,priority_codes)
     ratio=diagnose(scope,financial,kis,metrics,links,holds,market,archive,entries)
     sector=evaluate_sector(scope,financial,kis,market,reviewed,review_state,model)
     sensitivity=numeric_sensitivity(scope,financial,kis,ratio,market,links,archive,reviewed,model)
     grade=evaluate_grade(scope,financial,sector,market,metrics,links)
     decision=decide(scope,financial,kis,ratio,grade,sensitivity,market,links,metrics,holds,archive,entries,reviews or {},model)
+    direct=dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes if source_hashes is not None else {})
+    direct_rows=index(direct['rows'],'code')
     snapshot=make_snapshot(scope,financial,kis,sector,grade)
     normalized=krx_close_ratio_research(scope,market,archive)
     normalized_rows=index(normalized['rows'],'code')
@@ -115,6 +287,7 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     sens=index(sensitivity['rows'],'code')
     for row in snapshot['rows']:
         row['reviewed_screen']=decisions[row['code']]
+        row['dart_verified_research']=direct_rows[row['code']]
         # Only encrypted snapshot; never used by decision paths.
         row['krx_close_ratio_research']=normalized_rows[row['code']]
         v=sens[row['code']]
@@ -122,9 +295,12 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     snapshot['upstream_sha256']['valuation_sensitivity']=digest(sensitivity)
     snapshot['upstream_sha256']['krx_close_ratio_research']=digest(normalized)
     snapshot['upstream_sha256']['reviewed_screen']=digest(decision)
+    snapshot['upstream_sha256']['dart_verified_research']=digest(direct)
     snapshot['snapshot_sha256']=digest({k:v for k,v in snapshot.items() if k!='snapshot_sha256'})
     validate_snapshot(snapshot)
-    return snapshot,share,{'financial':financial['counts'],'annual_link_diagnostics':financial['annual_link_diagnostic_counts'],'annual_link_diagnostic_rows':financial['annual_link_diagnostic_rows'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts']}
+    return snapshot,share,{'financial':financial['counts'],'annual_link_diagnostics':financial['annual_link_diagnostic_counts'],'annual_link_diagnostic_rows':financial['annual_link_diagnostic_rows'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts'],
+        'dart_verified_research_grade_counts':direct['verified_research_grade_counts'],'dart_verified_research_states':direct['counts'],
+        'dart_reported_eps_states':direct['eps_states'],'dart_bps_states':direct['bps_states'],'dart_kis_comparison_states':direct['kis_comparison_states']}
 
 
 def sessions_between(start,end):
@@ -238,7 +414,7 @@ def run(root,out,persist=False):
     reviewed,state,_=reviewed_bundle(root,day)
     reviews,review_status=load_reviews(root,day,key)
     available_date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
-    snapshot,share,counts=run_stages(scope,metrics,links,holds,market,model,archive,reviewed,state,entries,hashes_,reviews,available_date)
+    snapshot,share,counts=run_stages(scope,metrics,links,holds,market,model,archive,reviewed,state,entries,hashes_,reviews,available_date,root)
     folder=root/REL;previous=[]
     for p in sorted(folder.glob('*.aes')):
         require(valid_day(p.stem)<=day,'FUTURE_SNAPSHOT');previous.append(read_snapshot(p,key))
@@ -259,7 +435,7 @@ def run(root,out,persist=False):
                   reviewed_screen_grade_counts=counts['reviewed_screen_grade_counts'],
                   reviewed_screen_count=sum(counts['reviewed_screen_grade_counts'].values()),
                   blockers=['KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed',
-                            'Reviewed screen requires external independently reviewed evidence; no automated investment authorization'],
+                            'External reviewed screen remains separate; DART source-validated research grades are in stage_counts and never grant trade authorization'],
                   source_sha256=hashes_)
     eligible={r['code'] for r in scope['rows'] if r['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'}
     counts['latest_interim_growth_research']=dict(Counter(r.get('latest_interim_growth_state') or 'HOLD_INTERIM_METRICS_NOT_AVAILABLE' for r in metrics if r['code'] in eligible))
@@ -324,7 +500,76 @@ def delayed_scope_self_test():
     print('DELAYED_SCOPE_RECONCILIATION_SELF_TEST_PASS 16')
 
 
+def dart_research_self_test():
+    from copy import deepcopy
+    from v5_evaluation_scope import build_scope
+    code='000001';corp='12345678';day='20261126';year=2025;rc='20260319000001';cur_rc='20261113000001';prior_rc='20251113000001'
+    market=[{'ISU_CD':code,'BAS_DD':day,'MARKET':'KOSPI','MKTCAP':'100000000000','TDD_CLSPRC':'1000'}]
+    cl={'market_date':day,'row_count':1,'rows':[{'ISU_SRT_CD':code,'market':'KOSPI','KIND_STKCERT_TP_NM':'보통주','SECUGRP_NM':'주권'}]}
+    scope=build_scope(day,market,cl)
+    def stage(row):return {'market_date':day,'scope_sha256':scope['scope_sha256'],'rows':[{'code':code,'market_date':day,**row}],'investment_decisions_authorized':False,'final_buy_signals':0}
+    fr=stage({'state':'GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY','financial_evidence_state':'ANNUAL_AND_TTM_LINKED_RESEARCH_ONLY','annual_receipt':rc,'ttm_receipts':[rc,cur_rc,prior_rc]})
+    g=stage({'state':'HOLD_NO_VERIFIED_FAIR_PRICE','score_parts':{'roe':25,'owner_equity_leverage':25,'ttm_vs_annual':25,'market_cap_ratio_proxy':0},'research_grade':'A'})
+    metrics=[{'code':code,'market_date':day,'year':str(year),'annual_receipt':rc,'corp_code':corp,'fs_div':'CFS'}]
+    with TemporaryDirectory() as d:
+        root=Path(d);folder=root/'data/v5_financial_m/filing_refresh/raw';folder.mkdir(parents=True)
+        def source(receipt,yr,period,profit,equity,eps=None):
+            ac={'profit':profit,'equity':equity};basis='ANNUAL' if period=='annual' else 'CUMULATIVE_INTERIM_IS_CIS'
+            record={'rcept_no':receipt,'corp_code':corp,'bsns_year':str(yr),'reprt_code':'11011' if period=='annual' else '11014','sj_div':'BS','currency':'KRW','account_id':'ifrs-full_EquityAttributableToOwnersOfParent','thstrm_amount':str(equity)}
+            records=[record]
+            if eps is not None:records.append({**record,'sj_div':'CIS','account_id':'ifrs-full_BasicEarningsLossPerShare','thstrm_amount':str(eps)})
+            payload={'source':'OpenDART fnlttSinglAcntAll','receipt':receipt,'corp_code':corp,'year':yr,'period':period,
+                     'raw':{'status':'000','list':records},'normalized':{'status':'000','receipt':receipt,'corp_code':corp,'fs_div':'CFS','year':yr,'report':period,'amount_basis':basis,'accounts':ac}}
+            fpath=folder/(receipt+'_CFS.json.gz');fpath.write_bytes(gzip.compress(json.dumps(payload).encode()))
+            return {'receipt':receipt,'year':yr,'period':period,'corp_code':corp,'fs_div':'CFS','amount_basis':basis,'accounts':ac,'available_not_before':receipt[:8],'archive':str(fpath.relative_to(root)),'sha256':file_sha(fpath)}
+        aa=source(rc,2025,'annual',10_000_000_000,95_000_000_000,100)
+        cc=source(cur_rc,2026,'q3',9_000_000_000,100_000_000_000)
+        pp=source(prior_rc,2025,'q3',7_000_000_000,90_000_000_000)
+        inputs={f"{code}:{v['year']}:{v['period']}":v for v in (aa,cc,pp)}
+        links={'inputs':inputs,'decisions':{k:{**{p:v[p] for p in ('receipt','corp_code','year','period')},'result':'LINK_CUMULATIVE_ONLY' if v['period']!='annual' else 'APPLY_NEW'} for k,v in inputs.items()},'strict_ttm':{code:{'receipts':[rc,cur_rc,prior_rc],'fs_div':'CFS','ttm_profit':12_000_000_000}},
+               'filing_inventory_complete':True,'filing_scanned_through':day,'filing_refresh_error':False}
+        _,tasks=plan_scope(scope,metrics,links,[],{code})
+        tid,t=next((k,t) for k,t in tasks.items() if t['kind']=='ending' and t['period']=='q3')
+        aid,at=next((k,t) for k,t in tasks.items() if t['kind']=='ending' and t['period']=='annual')
+        entries={tid:{'task':t,'result':{'state':'ENDING_COMMON_SHARE_CANDIDATE','receipt':cur_rc,'issued':100_000_000,'treasury':0,'ending_common_shares':100_000_000,'equity_date':'2026-09-30','source':'stockTotqySttus','capital_structure_state':'RECEIPT_TOTAL_EQUALS_COMMON_ONLY'}}}
+        entries[aid]={'task':at,'result':{**entries[tid]['result'],'receipt':rc,'equity_date':'2025-12-31'}}
+        def run(m=market,gg=g,ll=links,ee=entries,arc=None,ff=fr):
+            return dart_verified_research(root,scope,ff,gg,m,metrics,ll,[],ee,arc,{})
+        res=run();r=res['rows'][0]
+        assert res['verified_research_grade_counts']=={'A':1} and r['verified_research_grade']=='A'
+        assert r['annual_per']=='10' and r['pbr']=='1' and r['screening_price_ceiling_krw']=='1200'
+        assert not (r['official_krx_ratios_verified'] or r['investment_authorized'] or r['buy_signal'])
+        gb=deepcopy(g);gb['rows'][0]['score_parts']={'roe':15,'owner_equity_leverage':15,'ttm_vs_annual':15,'market_cap_ratio_proxy':25}
+        assert run(gg=gb)['verified_research_grade_counts']=={'B':1}
+        gb['rows'][0]['research_grade']=None
+        gb['rows'][0]['score_parts']['market_cap_ratio_proxy']=0
+        assert run(gg=gb)['verified_research_grade_counts']=={'B':1}
+        assert direct_owner_equity(exact_dart_archive(root,cc,day,{}))==100_000_000_000
+        assert direct_owner_equity([{'sj_div':'BS','account_id':'ifrs-full_Equity','currency':'KRW','thstrm_amount':'100'}]) is None
+        ee=deepcopy(entries);ee[tid]['result'].pop('capital_structure_state')
+        assert run(ee=ee)['counts']['HOLD_COMMON_TOTAL_SHARE_PROOF']==1
+        mm=[{**market[0],'MKTCAP':'100000001000'}];assert run(m=mm)['counts']['HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION']==1
+        ee=deepcopy(entries);ee.pop(aid)
+        assert run(ee=ee)['counts']['HOLD_ANNUAL_CURRENT_SHARE_CONTINUITY']==1
+        ee=deepcopy(entries);ee[aid]['result'].update(issued=50_000_000,ending_common_shares=50_000_000)
+        assert run(ee=ee)['counts']['HOLD_ANNUAL_CURRENT_SHARE_CONTINUITY']==1
+        ll=deepcopy(links);ll['filing_inventory_complete']=False
+        assert run(ll=ll)['counts']['HOLD_DISCLOSURE_INVENTORY']==1 and not run(ll=ll)['verified_research_grade_counts']
+        ll=deepcopy(links);ll['decisions'][f'{code}:2025:annual']['result']='HOLD_ANNUAL_WITHDRAWAL_REVIEW'
+        assert not run(ll=ll)['verified_research_grade_counts']
+        old=deepcopy(fr);old['rows'][0]['state']='REVIEW_GROWTH_OR_HEALTH_RISK'
+        assert not run(ff=old)['verified_research_grade_counts']
+        bad=deepcopy(aa);bad['sha256']='0'*64
+        assert exact_dart_archive(root,bad,day,{}) is None
+        raw=exact_dart_archive(root,aa,day,{})
+        assert raw and direct_annual_eps(raw)[0]==100
+        assert direct_annual_eps(raw+[{**raw[-1],'thstrm_amount':'101'}])[0] is None
+        print('DART_SOURCE_VALIDATED_RESEARCH_AB_SELF_TEST_PASS 15')
+
+
+
 def self_test(root):
+    dart_research_self_test()
     delayed_scope_self_test()
     from v5_evaluation_scope import build_scope
     day='20261126';codes=[str(i).zfill(6) for i in range(1,11)]
