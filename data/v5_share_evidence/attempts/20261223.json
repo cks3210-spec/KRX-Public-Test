@@ -1,34 +1,24 @@
 {
   "market_date": "20261223",
-  "state": "ATTEMPT_FINISHED",
-  "max_calls": 200,
-  "prior_api_calls": 0,
-  "history": [],
-  "run_id": "51464929229",
-  "reserved_kst": "2026-12-24T08:36:49.540465+09:00",
-  "planned_tasks": 244,
-  "api_calls": 164,
-  "cache_updates": 0,
-  "collection_counts": {
-    "CACHE_REUSED": 18,
-    "PENDING_RETRY_COOLDOWN": 45,
-    "HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS": 5,
-    "HOLD_XML_PARSE_INCOMPLETE": 159,
-    "PENDING_BUDGET_OR_STOP": 17
-  },
-  "collection_stop_reason": "TIME_BUDGET_EXHAUSTED",
-  "collection_time_budget_seconds": 4500,
-  "collection_elapsed_seconds": 4508.6,
-  "xml_error_types": {
-    "XML_PARSE_CODE_4": 158,
-    "XML_HINT_CODE4_OTHER": 35,
-    "STRICT_FRAGMENT_REVIEW_DOCUMENTS": 129,
-    "STRICT_FRAGMENT_REVIEW_ROWS": 907,
-    "XML_HINT_CODE4_AMPERSAND_NEAR_ERROR": 123,
-    "XML_UNCHANGED_INVALID_RESPONSE_DEFERRED_28D": 157,
-    "XML_PARSE_CODE_7": 51,
-    "XML_HINT_CODE7_MISMATCHED_TAG": 51
-  },
-  "parser_version": 5,
-  "cumulative_api_calls": 164
+  "state": "ATTEMPT_RESERVED",
+  "max_calls": 36,
+  "prior_api_calls": 164,
+  "history": [
+    {
+      "run_id": "51464929229",
+      "api_calls": 164,
+      "cache_updates": 0,
+      "collection_counts": {
+        "CACHE_REUSED": 18,
+        "PENDING_RETRY_COOLDOWN": 45,
+        "HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS": 5,
+        "HOLD_XML_PARSE_INCOMPLETE": 159,
+        "PENDING_BUDGET_OR_STOP": 17
+      },
+      "collection_stop_reason": "TIME_BUDGET_EXHAUSTED",
+      "collection_elapsed_seconds": 4508.6
+    }
+  ],
+  "run_id": "51501600413",
+  "reserved_kst": "2026-12-24T12:35:15.677182+09:00"
 }
