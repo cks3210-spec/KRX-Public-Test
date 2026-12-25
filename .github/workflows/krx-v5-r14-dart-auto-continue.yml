@@ -291,10 +291,16 @@ jobs:
               e.update(archive=str(p.relative_to(ROOT)),sha256=sha(p),normalized_status=parsed.get('status'),normalized_fields=sorted(parsed.get('accounts',{})),amount_basis=parsed['amount_basis'])
           
           
-          def needed_periods(day):
+          def reporting_periods(day):
+              # Same Q1 fallback window already allowed by v5_full_pipeline.
               y=int(day[:4]);md=day[4:]
+              if md<='0331':return y-2,y-1,'q3'
               period='q3' if md>='1115' else 'half' if md>='0814' else 'q1' if md>='0515' else ''
-              return {(y-1,'annual')} | ({(y,period),(y-1,period)} if period else set())
+              return y-1,y,period
+
+          def needed_periods(day):
+              annual,y,period=reporting_periods(day)
+              return {(annual,'annual')} | ({(y,period),(annual,period)} if period else set())
           
           def candidate_queue(engine,market_rows,annual_rows,cache,mapping,frozen,excluded):
               # Retrieval coverage only: all eligible common stocks; no grade filtering.
@@ -354,7 +360,7 @@ jobs:
               queried=0;new=0
               bulk=active_interim_backfill(state,day)
               annual_bulk=state.get('annual_backfill',{})
-              annual_same_year=annual_bulk.get('year')==int(day[:4])-1
+              annual_same_year=annual_bulk.get('year')==reporting_periods(day)[0]
               annual_owned=annual_bulk.get('scope',{}) if annual_bulk.get('state')=='COLLECTING' else {}
               annual_withdrawn=set(annual_bulk.get('withdrawal_review_codes',[])) if annual_same_year and annual_bulk.get('state')=='COMPLETE' else set()
               def key_for(c):return c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
@@ -374,7 +380,7 @@ jobs:
                   key=c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
                   prev=attempts.get(key,{})
                   if prev.get('retry_after_market_date','')>day:continue
-                  try:events=scan(api,str(int(day[:4])-1)+'0101',day,corp=c['corp_code'])
+                  try:events=scan(api,str(reporting_periods(day)[0])+'0101',day,corp=c['corp_code'])
                   except RuntimeError as exc:
                       if str(exc)=='LIST_BUDGET_EXHAUSTED':break
                       raise
@@ -398,9 +404,12 @@ jobs:
               # It may NEVER merge into the receipt inventory before both historical and daily coverage are complete.
               # Stage only metadata, never infer financial values or archive hashes from a bulk list.
               if not queue:return 0
-              target_year=int(day[:4])-1
-              year=target_year
+              calendar_target=int(day[:4])-1
+              target_year=reporting_periods(day)[0]
               b=state.get('annual_backfill')
+              if isinstance(b,dict) and type(b.get('year')) is int and b['year']<=calendar_target:
+                  target_year=max(target_year,b['year'])
+              year=target_year
               if b is not None:
                   if not isinstance(b,dict):raise ValueError('INVALID_ANNUAL_BACKFILL_CHECKPOINT')
                   year=b.get('year')
@@ -482,7 +491,7 @@ jobs:
               return merged
           
           def interim_key(day):
-              y=int(day[:4]);p=next((p for year,p in needed_periods(day) if year==y and p!='annual'),None)
+              _,y,p=reporting_periods(day)
               return (f'{y}:{p}',y,p) if p else (None,y,None)
           
           def active_interim_backfill(state,day):
@@ -613,7 +622,7 @@ jobs:
 
           def annual_backfill_self_test():
               # Synthetic API only: no network, credentials, repository writes, or financial data.
-              day='20260302'; code='000001';corp='12345678'; queue=[{'code':code,'corp_code':corp}];codes={code};mapping={code:corp}
+              day='20260402'; code='000001';corp='12345678'; queue=[{'code':code,'corp_code':corp}];codes={code};mapping={code:corp}
               def row(rec,title='사업보고서 (2025.12)',rm=''):
                   return {'rcept_no':rec,'rcept_dt':rec[:8],'stock_code':code,'corp_code':corp,'corp_cls':'Y','report_nm':title,'rm':rm}
               old=row('20260115000001');new=row('20260215000001','[기재정정]사업보고서 (2025.12)')
@@ -633,14 +642,14 @@ jobs:
               assert state['receipts'][old['rcept_no']]['state']=='SUPERSEDED_METADATA_ONLY' and state['receipts'][new['rcept_no']]['state']=='PENDING'
               assert state['scanned_through']==day and state['annual_backfill']['events']=={}
               api=Fake();assert annual_backfill(api,state,queue,day,codes,mapping)==0 and api.calls==0
-              state=initial();later=row('20260302000009','[기재정정]사업보고서 (2025.12)');add_events(state,{later['rcept_no']:later},codes,mapping)
+              state=initial();later=row('20260402000009','[기재정정]사업보고서 (2025.12)');add_events(state,{later['rcept_no']:later},codes,mapping)
               state['receipts'][later['rcept_no']]['state']='ARCHIVED'; state['receipts'][later['rcept_no']]['sha256']='fixture'
               annual_backfill(Fake(0,[old,new]),state,queue,day,codes,mapping)
               assert state['receipts'][later['rcept_no']]['sha256']=='fixture' and state['receipts'][new['rcept_no']]['state']=='SUPERSEDED_METADATA_ONLY'
               state=initial();withdrawn=row('20260216000001','[철회]사업보고서 (2025.12)','철')
               annual_backfill(Fake(0,[old,withdrawn]),state,queue,day,codes,mapping)
               assert state['receipts']=={} and state['annual_backfill']['withdrawal_review_codes']==[code]
-              state=initial();api=Fake(0,[old,new]);state['scanned_through']='20260301'
+              state=initial();api=Fake(0,[old,new]);state['scanned_through']='20260401'
               assert annual_backfill(api,state,queue,day,codes,mapping)==0 and api.calls>0
               assert state['receipts']=={} and state['annual_backfill']['scanned_through']==day
               assert state['annual_backfill']['last_issue']=='WAIT_DAILY_INVENTORY_BEFORE_MERGE'
@@ -1059,7 +1068,7 @@ jobs:
                       decisions[key]={**meta,'result':'HOLD_AMOUNT_BASIS_MISMATCH'};continue
                   inputs[key]={**meta,'fs_div':new['fs_div'],'accounts':accounts(new),'amount_basis':basis,'archive':e['archive'],'sha256':e['sha256'],'point_in_time_verified':False}
                   if period!='annual': result='LINK_CUMULATIVE_ONLY'
-                  elif year!=int(day[:4])-1: result='LINK_HISTORICAL_ANNUAL_ONLY'
+                  elif year not in (int(day[:4])-1,analysis_basis(day)[0]): result='LINK_HISTORICAL_ANNUAL_ONLY'
                   else:
                       old=cache.get(key,{})
                       result=annual_decision(old,new,e)
@@ -1073,15 +1082,30 @@ jobs:
                   decisions[key]={**meta,'result':result}
               return proposed,decisions,inputs,revisions
           
-          def strict_ttm(inputs,day):
+          def analysis_basis(day):
               year=int(day[:4]);md=day[4:]
+              if md<='0331':return year-2,year-1,'q3'
               period='q3' if md>='1115' else 'half' if md>='0814' else 'q1' if md>='0515' else ''
+              return year-1,year,period
+
+          def analysis_annual_year(code,day,decisions):
+              annual,_,_=analysis_basis(day)
+              calendar_target=int(day[:4])-1
+              if annual!=calendar_target and f'{code}:{calendar_target}:annual' in decisions:
+                  # Even a pending, incompatible, or withdrawn newer filing blocks the
+                  # old research fallback. Never substitute an older proof for it.
+                  return calendar_target
+              return annual
+
+          def strict_ttm(inputs,day,decisions=None):
+              annual,year,period=analysis_basis(day)
               result={}
               if not period: return result
+              known=inputs if decisions is None else {**inputs,**decisions}
               for key in sorted(inputs):
                   code=key.split(':')[0]
-                  if key!=f'{code}:{year-1}:annual': continue
-                  vals=[inputs.get(k,{}) for k in (key,f'{code}:{year}:{period}',f'{code}:{year-1}:{period}')]
+                  if key!=f'{code}:{annual}:annual' or analysis_annual_year(code,day,known)!=annual: continue
+                  vals=[inputs.get(k,{}) for k in (key,f'{code}:{year}:{period}',f'{code}:{annual}:{period}')]
                   if any(not v for v in vals): continue
                   if len({v['corp_code'] for v in vals})!=1 or len({v['fs_div'] for v in vals})!=1: continue
                   if [v['amount_basis'] for v in vals]!=['ANNUAL','CUMULATIVE_INTERIM_IS_CIS','CUMULATIVE_INTERIM_IS_CIS']: continue
@@ -1115,8 +1139,8 @@ jobs:
                   proposed,decisions,inputs,revisions=plan(cache,state,mapping,codes,day,m,r)
                   # Full-market annual receipt gap inventory; no API and no inferred receipts.
                   audit=[]
-                  year=int(day[:4])-1
                   for code in sorted(codes):
+                      year=analysis_annual_year(code,day,decisions)
                       key=f'{code}:{year}:annual'
                       old=cache.get(key,{})
                       entry=inputs.get(key,{})
@@ -1158,7 +1182,7 @@ jobs:
                       assert read(CACHE)==proposed
                   assert protected=={str(p):digest(p) for p in (MAP,EVIDENCE,STORE/'state.json')}
                   # This is an independent receipt-bound input view, not permission to mix quarterly amounts in legacy TTM.
-                  ttm=strict_ttm(inputs,day)
+                  ttm=strict_ttm(inputs,day,decisions)
                   view={'schema':1,'market_date':day,'inputs':inputs,'strict_ttm':ttm,'decisions':decisions,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'legacy_ttm_cumulative_verified':False,'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error'))}
                   atomic(LINK,jsonbytes(view))
                   report={'state':'ANALYSIS_LINK_PERSISTED','market_date':day,'api_calls':0,'annual_cache_records_changed':len(changed),'previous_annual_versions_preserved':len(revisions),'receipt_bound_inputs':len(inputs),'strict_ttm_rows':len(ttm),'decisions':dict(Counter(v['result'] for v in decisions.values())),'filing_inventory_complete':inventory_complete,'filing_scanned_through':state.get('scanned_through'),'filing_refresh_error':bool(state.get('last_error')),'withheld_archive_integrity_rows':sum(v['result'].startswith(('HOLD_ARCHIVE_','HOLD_RAW_RECEIPT_','HOLD_NORMALIZED_ARCHIVE_','HOLD_AMOUNT_BASIS_')) for v in decisions.values()),'empty_diagnostic_order_rows':sum(v['result']=='NO_SUPPORTED_ACCOUNTS_DIAGNOSTIC_ORDER_ONLY' for v in decisions.values()),'cache_records_before':len(cache),'cache_records_after':len(proposed),'legacy_quarter_cache_modified':False,'financial_disclosure_asof_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0}
@@ -1235,7 +1259,7 @@ jobs:
               return obj['raw']['list']
 
           def interim_growth(code,corp,day,inputs,refresh,m):
-              y=int(day[:4]);md=day[4:];period='q3' if md>='1115' else 'half' if md>='0814' else 'q1' if md>='0515' else ''
+              _,y,period=refresh.reporting_periods(day)
               out={'latest_interim_period':str(y)+':'+period if period else '', 'latest_interim_revenue_yoy_pct':'','latest_interim_operating_profit_yoy_pct':'','latest_interim_owner_profit_yoy_pct':'','latest_interim_growth_state':'HOLD_INTERIM_PAIR_MISSING'}
               if not period or not re.fullmatch(r'\d{8}',str(corp)):return out
               keys=[f'{code}:{year}:{period}' for year in (y,y-1)]
@@ -1255,11 +1279,11 @@ jobs:
               return out
 
           def metrics(day,rows,cache,mapping,link,state,legacy,growth,m,refresh,linker):
-              year=int(day[:4])-1; latest=linker.latest_events(state); inputs=link['inputs'];strict=linker.strict_ttm(inputs,day)
+              latest=linker.latest_events(state); inputs=link['inputs'];strict=linker.strict_ttm(inputs,day,link['decisions'])
               if strict!=link['strict_ttm']:raise ValueError('STRICT_TTM_LINK_MISMATCH')
               result=[];counts=Counter()
               for market in sorted(rows,key=lambda r:(r['MARKET'],r['ISU_CD'])):
-                  code=market['ISU_CD'];corp=mapping.get(code,'');key=f'{code}:{year}:annual';old=cache.get(key,{});a=acc(old);basis=old.get('fs_div','') if isinstance(old,dict) else '';event=latest.get(key);entry=inputs.get(key);source='LEGACY_CACHE_RESEARCH_ONLY';receipt='';raw=None
+                  code=market['ISU_CD'];corp=mapping.get(code,'');year=linker.analysis_annual_year(code,day,latest);key=f'{code}:{year}:annual';old=cache.get(key,{});a=acc(old);basis=old.get('fs_div','') if isinstance(old,dict) else '';event=latest.get(key);entry=inputs.get(key);source='LEGACY_CACHE_RESEARCH_ONLY';receipt='';raw=None
                   r={k:'' for k in FIELDS};r.update(market_date=day,code=code,market=market['MARKET'],corp_code=corp,year=year,financial_disclosure_asof_verified='NO',investment_authorized='NO',ttm_state='WITHHELD_UNVERIFIED_CUMULATIVE')
                   if not re.fullmatch(r'\d{6}',code) or not re.fullmatch(r'\d{8}',str(corp)):
                       r['annual_state']='IDENTITY_REVIEW';a={}
@@ -1361,9 +1385,9 @@ jobs:
           
           def regrade(day,market_rows,mapping,state,link,engine,refresh,linker,m,frozen,excluded):
               markets,market_day=engine.market_index(market_rows);require(market_day==day,'MARKET_DATE_MISMATCH')
-              latest=linker.latest_events(state); inputs=link['inputs']; strict=linker.strict_ttm(inputs,day)
+              latest=linker.latest_events(state); inputs=link['inputs']; strict=linker.strict_ttm(inputs,day,link['decisions'])
               require(strict==link['strict_ttm'],'STRICT_TTM_LINK_MISMATCH')
-              year=int(day[:4])-1; periods=refresh.needed_periods(day)
+              year,_,_=linker.analysis_basis(day); periods=refresh.needed_periods(day)
               other=sorted(periods-{(year,'annual')});ready=[]; reasons=Counter(); holds=[]
               for code,market in sorted(markets.items()):
                   corp=mapping.get(code,'');origin='PRIOR_RESEARCH' if code in frozen else 'NEW_RESEARCH'
