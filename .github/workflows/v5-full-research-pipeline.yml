@@ -3,9 +3,9 @@ name: KRX v5 Full Market Research Pipeline
   workflow_dispatch:
     inputs:
       mode:
-        description: 'self-test = synthetic only; evaluate = existing data only'
+        description: 'self-test = synthetic; audit-saved = read-only saved PER/PBR; evaluate = existing production path'
         type: choice
-        options: [self-test, evaluate]
+        options: [self-test, audit-saved, evaluate]
         default: self-test
   schedule:
     - cron: '50 23 * * 0-4' # 08:50 KST, independent morning evaluation
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   research:
-    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'audit-saved') && github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     permissions:
       contents: write
       actions: write # Dispatch the existing Stage 10 briefing; no collection.
@@ -239,3 +239,220 @@ jobs:
           name: krx-v5-full-market-encrypted-recovery
           path: /tmp/v5-full-recovery/
           if-no-files-found: warn
+  audit_saved:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'audit-saved' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing readers and KRX calendar
+        run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
+      - name: Audit saved PER PBR evidence without collection or persistence
+        env:
+          KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; trap - EXIT; git diff --quiet --exit-code && test -z "$(git status --porcelain --untracked-files=all)" || exit 1; exit "$rc"' EXIT
+          python - <<'PY'
+          import contextlib
+          import io
+          import json
+          import os
+          import re
+          import sys
+          import tempfile
+          import traceback
+          from collections import Counter
+          from pathlib import Path
+
+          sys.path.insert(0, 'scripts')
+
+          def require(ok, reason):
+              if not ok:
+                  raise ValueError(reason)
+
+          def ending_state(task, entry, expected_receipt, expected_date, day, reusable, cooldown):
+              """Summarize the existing receipt-bound cache without exposing per-stock data."""
+              if task is None:
+                  return 'HOLD_TASK_NOT_PLANNED'
+              if not isinstance(entry, dict) or entry.get('task') != task:
+                  return 'HOLD_CACHE_MISSING_OR_TASK_CHANGED'
+              r = entry.get('result', {})
+              if not isinstance(r, dict):
+                  return 'HOLD_INVALID_RESULT'
+              if not reusable(entry, task):
+                  if cooldown(entry, task, day):
+                      return 'HOLD_RETRY_COOLDOWN'
+                  return 'HOLD_RETRY_ELIGIBLE'
+              if r.get('receipt') != expected_receipt or r.get('equity_date') != expected_date:
+                  return 'HOLD_RECEIPT_OR_PERIOD_MISMATCH'
+              issued, treasury, ending = (r.get(k) for k in ('issued','treasury','ending_common_shares'))
+              if not (all(type(x) is int for x in (issued, treasury, ending))
+                      and issued >= ending > 0 and treasury >= 0 and issued - treasury == ending):
+                  return 'HOLD_SHARE_ARITHMETIC'
+              if r.get('capital_structure_state') != 'RECEIPT_TOTAL_EQUALS_COMMON_ONLY':
+                  return 'HOLD_COMMON_ONLY_PROOF'
+              return 'SAVED_COMMON_ONLY_PROOF'
+
+          def safe_counts(value, max_rows):
+              require(isinstance(value, dict) and all(
+                  isinstance(k, str) and re.fullmatch(r'[A-Za-z0-9_]+', k)
+                  and type(n) is int and 0 <= n <= max_rows
+                  for k, n in value.items()), 'INVALID_AGGREGATE_COUNTS')
+              return value
+
+          def self_test():
+              day='20261223'
+              task={'kind':'ending','receipt':'20261113000001'}
+              d='2026-09-30'
+              rc=task['receipt']
+              result={'receipt':rc,'equity_date':d,'issued':100,'treasury':5,'ending_common_shares':95,
+                      'capital_structure_state':'RECEIPT_TOTAL_EQUALS_COMMON_ONLY','state':'ENDING_COMMON_SHARE_CANDIDATE'}
+              entry={'task':task,'result':result}
+              ready=lambda e,t:e.get('result',{}).get('state')=='ENDING_COMMON_SHARE_CANDIDATE'
+              cool=lambda e,t,day:e.get('retry_after','')>day
+              def classify(e=entry,t=task):
+                  return ending_state(t,e,rc,d,day,ready,cool)
+              assert classify()=='SAVED_COMMON_ONLY_PROOF'
+              assert classify(None)=='HOLD_CACHE_MISSING_OR_TASK_CHANGED'
+              assert classify(t=None)=='HOLD_TASK_NOT_PLANNED'
+              for patch, expected in [
+                ({'capital_structure_state':'HOLD_TOTAL_OR_OTHER_CLASS_UNCONFIRMED'},'HOLD_COMMON_ONLY_PROOF'),
+                ({'ending_common_shares':94},'HOLD_SHARE_ARITHMETIC'),
+                ({'equity_date':'2025-12-31'},'HOLD_RECEIPT_OR_PERIOD_MISMATCH'),
+                ({'receipt':'20261114000001'},'HOLD_RECEIPT_OR_PERIOD_MISMATCH'),
+                ({'state':'HOLD_RETRY_METADATA_ONLY'},'HOLD_RETRY_ELIGIBLE')]:
+                  assert classify({**entry,'result':{**result,**patch}})==expected
+              assert classify({**entry,'retry_after':'20261230','result':{'state':'HOLD_RETRY_METADATA_ONLY'}})=='HOLD_RETRY_COOLDOWN'
+              assert safe_counts({'A':2},3)=={'A':2}
+              for v in ({'bad/key':2},{'A':True},{'A':4}):
+                  try:safe_counts(v,3)
+                  except ValueError:pass
+                  else:raise AssertionError('INVALID_AGGREGATE_ACCEPTED')
+              print('SAVED_RATIO_AUDIT_SELF_TEST_PASS',flush=True)
+
+          def audit(root, out):
+              from v5_full_pipeline import run
+              from v5_full_financial_evaluation import load_sources, evaluate, csv_rows
+              from v5_full_share_evidence import (plan_scope, priority_research_codes,
+                  CACHE_REL, load_cache, reusable, cooldown)
+              from v5_full_ratio_evidence import period_end
+              from v5_evaluation_scope import index
+              from decimal import Decimal
+              # All existing calculation logic is reused; no collection client or --persist.
+              root=root.resolve()
+              with tempfile.TemporaryDirectory(prefix='v5_saved_ratio_audit_') as tmp:
+                  # The full report is private scratch; print only checked aggregate fields.
+                  with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                      run(root,Path(tmp),persist=False)
+                  summary=json.loads((Path(tmp)/'summary.json').read_text(encoding='utf-8'))
+              require(summary.get('state')=='FULL_SCOPE_RESEARCH_ONLY'
+                  and summary.get('investment_decisions_authorized') is False
+                  and summary.get('final_buy_signals')==0
+                  and summary.get('final_ab_count')==0
+                  and summary.get('financial_api_calls')==0
+                  and summary.get('snapshot_state')!='NEW_SNAPSHOT_ENCRYPTED',
+                  'UNSAFE_SAVED_AUDIT_RESULT')
+
+              scope,metrics,links,holds,_=load_sources(root)
+              day=scope['market_date']
+              n=summary['market_rows']
+              require(summary['market_date']==day and type(n) is int and n==len(scope['rows']),
+                      'SAVED_AUDIT_SCOPE_CHANGED')
+              financial=evaluate(scope,metrics,links,holds)
+              market=index(csv_rows(root/'data/latest.csv'),'ISU_CD')
+              quality={r['code']:r for r in financial['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}
+              priority=priority_research_codes(scope,[{**m,'_priority_market_cap':market[m['code']]['MKTCAP']} for m in metrics],links)
+              # Exactly the same plan as the existing share collector, not an expanded API queue.
+              _,tasks=plan_scope(scope,metrics,links,holds,priority)
+              key=os.environ.get('KIS_DATA_ARCHIVE_KEY','')
+              cache=root/CACHE_REL
+              entries=load_cache(cache,key) if cache.is_file() else {}
+              by_pair={}
+              for tid,t in tasks.items():
+                  if t['kind']=='ending':
+                      pair=(t['code'],t['receipt'])
+                      require(pair not in by_pair,'AMBIGUOUS_ENDING_TASK')
+                      by_pair[pair]=(tid,t)
+              annual=Counter()
+              current=Counter()
+              pairs=Counter()
+              for c,f in quality.items():
+                  rec=f.get('ttm_receipts',[])
+                  ar=f.get('annual_receipt')
+                  cur=rec[1] if len(rec)==3 and rec[0]==ar else None
+                  def check(rc):
+                      if not rc:return 'HOLD_MISSING_FINANCIAL_RECEIPT',None
+                      tid,t=by_pair.get((c,rc),(None,None))
+                      if not t:return 'HOLD_TASK_NOT_PLANNED',None
+                      ent=entries.get(tid)
+                      return ending_state(t,ent,rc,period_end(t).isoformat(),day,reusable,cooldown),ent
+                  a,ae=check(ar)
+                  b,be=check(cur)
+                  annual[a]+=1
+                  current[b]+=1
+                  if a!='SAVED_COMMON_ONLY_PROOF' or b!='SAVED_COMMON_ONLY_PROOF':
+                      pairs['HOLD_EITHER_ENDING_PROOF_MISSING']+=1
+                  else:
+                      ai=ae['result']['issued'];bi=be['result']['issued']
+                      close=Decimal(market[c]['TDD_CLSPRC'].replace(',',''))
+                      cap=Decimal(market[c]['MKTCAP'].replace(',',''))
+                      if ai!=bi:
+                          pairs['HOLD_ANNUAL_INTERIM_ISSUED_CHANGE']+=1
+                      elif close<=0 or cap<=0 or close*Decimal(bi)!=cap:
+                          pairs['HOLD_KRX_CAP_SHARE_RECONCILIATION']+=1
+                      else:
+                          pairs['SAVED_ANNUAL_INTERIM_CAP_PROOF']+=1
+              require(sum(annual.values())==sum(current.values())==sum(pairs.values())==len(quality),
+                      'ENDING_AUDIT_COUNT_MISMATCH')
+              counts=summary['stage_counts']
+              # Missing new code or unexpected old checkout must fail rather than report zero.
+              keys=('financial','annual_link_diagnostics','kis','krx_close_ratio_research','ratio_evidence',
+                    'ratio_numeric_matches','dart_verified_research_grade_counts','dart_verified_research_states',
+                    'dart_reported_eps_states','dart_bps_states','dart_kis_comparison_states')
+              report={
+                 'state':'SAVED_PER_PBR_AUDIT_ONLY','market_date':day,'market_rows':n,
+                 'scope_sha256':summary['scope_sha256'],
+                 'same_date_complete_kis':summary['same_date_complete_kis'],
+                 'filing_inventory_complete':summary['filing_inventory_complete'],
+                 'quality_pass_count':len(quality),'quality_priority_count':len(set(quality)&priority),
+                 'quality_annual_ending_evidence':safe_counts(dict(annual),n),
+                 'quality_current_ending_evidence':safe_counts(dict(current),n),
+                 'quality_ending_pair_evidence':safe_counts(dict(pairs),n),
+                 'stage_counts':{k:safe_counts(counts[k],n) for k in keys},
+                 'financial_api_calls':0,'production_data_modified':False,
+                 'official_krx_ratios_verified':False,'investment_decisions_authorized':False,
+                 'final_buy_signals':0,'final_ab_count':0,
+                 'source_commit':os.environ.get('GITHUB_SHA','')
+              }
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              print('SAVED_PER_PBR_AUDIT_RESULT '+json.dumps(report,ensure_ascii=False),flush=True)
+
+          if __name__=='__main__':
+              try:
+                  self_test()
+                  if '--self-test' not in sys.argv:
+                      audit(Path.cwd(),Path('/tmp/v5-saved-ratio-audit/summary.json'))
+              except Exception as exc:
+                  # No exception contents that could contain private securities data or archive material.
+                  code=str(exc)
+                  safe=code if re.fullmatch(r'[A-Z0-9_]{1,150}',code) else 'REVIEW_REQUIRED'
+                  frames=[f'{Path(f.filename).name}:{f.lineno}:{f.name}' for f in traceback.extract_tb(exc.__traceback__)]
+                  print('SAVED_PER_PBR_AUDIT_BLOCKED',type(exc).__name__,safe,' -> '.join(frames[-5:]),flush=True)
+                  raise SystemExit(1) from None
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krx-v5-saved-per-pbr-audit
+          path: /tmp/v5-saved-ratio-audit/summary.json
+          if-no-files-found: error
