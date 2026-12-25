@@ -1,62 +1,62 @@
-name: KRX v5 Isolated Priority Share Manual Audit 20261225
+name: KRX v5 Isolated Saved Evidence Replay 20261225
 'on':
   workflow_dispatch:
+    inputs:
+      publication:
+        description: 'Public Actions log: aggregate only, or explicitly disclose ONE public-source ticker/name and research grade'
+        type: choice
+        required: true
+        default: aggregate-only
+        options:
+          - aggregate-only
+          - public-candidate-id-and-research-grade
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: krx-v5-isolated-priority-manual-audit-20261225
+  group: krx-v5-isolated-saved-evidence-replay-20261225
   cancel-in-progress: false
 jobs:
-  isolated_audit:
+  replay:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 2c2d825984a1b828291a62e87b1afabcb1a88503
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Verify one-time window and no existing collection running
+      - name: Verify prior run and download exact encrypted evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = '2c2d825984a1b828291a62e87b1afabcb1a88503'
           python - <<'PY'
-          import datetime as dt,json,os,subprocess
-          from pathlib import Path
-          def require(ok,code):
-              if not ok:raise SystemExit(code)
-          now=dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
-          require(now.date()==dt.date(2026,12,25) and dt.time(8,30)<=now.time()<dt.time(17,30),'HOLD_ONE_TIME_MANUAL_WINDOW')
-          require(os.environ.get('GITHUB_RUN_ATTEMPT')=='1','HOLD_NO_RERUN')
-          base='repos/cks3210-spec/KRX-Public-Test/actions/workflows/'
-          def recent(name):
-              return json.loads(subprocess.check_output(['gh','api',base+name+'/runs?branch=main&per_page=100'],text=True,timeout=30,stderr=subprocess.DEVNULL))
-          audit=recent('v5-priority-share-manual-audit.yml')
-          current=int(os.environ['GITHUB_RUN_ID'])
-          require(audit['total_count']==1 and len(audit['workflow_runs'])==1 and audit['workflow_runs'][0]['id']==current,'HOLD_MANUAL_ATTEMPT_ALREADY_EXISTS_OR_UNKNOWN')
-          for name in ('v5-full-share-evidence.yml','krx-v5-r14-dart-auto-continue.yml'):
-              old=recent(name)
-              require(not any(r['status']!='completed' for r in old['workflow_runs']),'HOLD_EXISTING_COLLECTION_RUNNING')
-          marker=json.loads(Path('data/v5_share_evidence/attempts/20261223.json').read_text())
-          require(marker['state']=='ATTEMPT_FINISHED' and str(marker['run_id'])=='51501600413' and marker['cumulative_api_calls']==181 and not marker.get('manual_priority_18'),'HOLD_SAVED_ATTEMPT_CHANGED')
-          print('ISOLATED_MANUAL_GATE_READY')
+          import json,subprocess
+          def query(path):
+              return json.loads(subprocess.check_output(['gh','api','repos/cks3210-spec/KRX-Public-Test/'+path],text=True,timeout=30))
+          r=query('actions/runs/51732689616')
+          if not (r['head_sha']=='2c2d825984a1b828291a62e87b1afabcb1a88503' and r['conclusion']=='success' and r['event']=='workflow_dispatch' and r['head_branch']=='main'):raise SystemExit('PRIOR_RUN_NOT_VERIFIED')
+          a=query('actions/artifacts/17828285877')
+          if not (a['name']=='krx-v5-isolated-priority-share-review' and a['workflow_run']['id']==51732689616 and not a['expired']):raise SystemExit('PRIOR_ARTIFACT_NOT_VERIFIED')
+          if a.get('digest') and a['digest']!='sha256:d4343e4783ec3a95a72ea7398637644ea2632265234ca7d6b327aa4e31f56037':raise SystemExit('PRIOR_ARTIFACT_DIGEST_MISMATCH')
           PY
-      - name: Install existing readers and calendar
+          gh run download 51732689616 --repo cks3210-spec/KRX-Public-Test --name krx-v5-isolated-priority-share-review --dir /tmp/v5-replay-input
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing offline readers
         run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
-      - name: Check one-time manual audit against saved evidence
+      - name: Replay exact DART evidence without financial API or production writes
         env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PUBLICATION: ${{ inputs.publication }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           set -euo pipefail
           trap 'rc=$?; trap - EXIT; git diff --quiet --exit-code && test -z "$(git status --porcelain --untracked-files=all)" || exit 1; exit "$rc"' EXIT
-          python - <<'PY'
+          python - <<'PYTHON'
           import contextlib, hashlib, io, shutil, tempfile
           import datetime as dt
           import json
@@ -71,9 +71,8 @@ jobs:
           from v5_full_financial_evaluation import load_sources, evaluate, csv_rows
           from v5_evaluation_scope import index, file_sha
           from v5_full_share_evidence import (
-              CACHE_REL, Client, ENDING_PROOF_VERSION, PARSER_VERSION, cipher,
-              load_cache, save_cache, plan_scope, priority_research_codes, reusable, run_collection,
-              cooldown, require,
+              CACHE_REL, ENDING_PROOF_VERSION, PARSER_VERSION, cipher,
+              load_cache, plan_scope, priority_research_codes, reusable, require,
           )
           from v5_full_ratio_evidence import period_end
 
@@ -125,88 +124,61 @@ jobs:
           def write_json(path,obj):
               path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 
-          def collect(root,out):
+          SOURCE='2c2d825984a1b828291a62e87b1afabcb1a88503'
+          RUN='51732689616'
+          CACHE_HASH='599e39965bc4d87cda48d8a259d22a6b872b6b5c59e59f080f518b2873613ea5'
+          MARKER_HASH='b49974761277889bbbbca126ae1693c01662b7b8793120dfcbc366f61edb6454'
+          DELTA_HASH='7de0fe4aedb97d22d888865f18eba77ace19094014cd6289e3c183ccb9f1c3af'
+
+          def replay(root,artifact,publication):
               scope,tasks,quality=select(root)
               marker=root/'data/v5_share_evidence/attempts'/f'{DAY}.json'
-              prior=json.loads(marker.read_text())
-              require(prior.get('state')=='ATTEMPT_FINISHED' and prior.get('market_date')==DAY and str(prior.get('run_id'))=='51501600413' and prior.get('cumulative_api_calls')==181 and not prior.get('manual_priority_18'), 'PRIORITY_PREVIOUS_MARKER_CHANGED')
-              require(not any(prior.get('collection_counts',{}).get(x,0) for x in API_STOP),'PRIORITY_PREVIOUS_API_STOP')
-              key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','')
-              require(bool(dart),'MISSING_DART_KEY');cipher(key)
-              original=root/CACHE_REL;original_bytes=original.read_bytes()
-              original_hash=digest(original);marker_hash=digest(marker)
-              initial=load_cache(original,key);entries=load_cache(original,key)
-              pre=Counter(classify(entries.get(k),t) for k,t in tasks.items())
-              require(not any(x in API_STOP for x in pre),'PRIORITY_PREVIOUS_API_STOP')
-              out.mkdir(parents=True,exist_ok=True)
-              with tempfile.TemporaryDirectory(prefix='priority-isolated-') as tmp:
-                  working=Path(tmp)/'cache.aes';working.write_bytes(original_bytes)
-                  client=Client(dart,limit=18,max_seconds=1200,stop_before_kst=True)
-                  start=time.monotonic()
-                  counts,changed,metadata=run_collection(tasks,entries,client,working,key,DAY,Counter(),quality,quality)
-                  require(0<=client.calls<=18 and sum(counts.values())==18,'PRIORITY_COLLECTION_BUDGET_OR_SCOPE')
-                  require(load_cache(working,key)==entries,'PRIORITY_SCRATCH_CACHE_VERIFY')
-                  require(set(initial)-set(entries)==set() and all(entries.get(k)==v for k,v in initial.items() if k not in tasks) and set(entries)-set(initial)<=set(tasks),'PRIORITY_UNEXPECTED_CACHE_CHANGE')
-                  delta={k:v for k,v in entries.items() if k in tasks and initial.get(k)!=v}
-                  # Only changed target task entries are saved. Never upload the full cache,
-                  # KIS raw values, decrypted receipts, keys, or per-stock names/values.
-                  delta_path=out/'encrypted-target-delta.aes';save_cache(delta_path,delta,key)
-                  require(load_cache(delta_path,key)==delta,'PRIORITY_DELTA_AUTHENTICATION_FAILED')
-                  annual=Counter();interim=Counter()
-                  for k,t in tasks.items():
-                      (annual if t['period']=='annual' else interim)[classify(entries.get(k),t)]+=1
-                  report={'state':'ISOLATED_PRIORITY_SHARE_COLLECTION_REVIEW_ONLY','market_date':DAY,'source_commit':os.environ.get('GITHUB_SHA',''),
-                      'run_id':os.environ.get('GITHUB_RUN_ID',''),'scope_sha256':scope['scope_sha256'],
-                      'planned_tasks':18,'quality_codes':9,'api_calls':client.calls,'previous_recorded_market_date_api_calls':181,
-                      'combined_reference_calls':181+client.calls,'cache_updates_in_scratch':changed,'retry_metadata_updates':metadata,
-                      'collection_counts':dict(counts),'collection_stop_reason':client.stop_reason(counts),
-                      'collection_elapsed_seconds':round(time.monotonic()-start,2),'prior_evidence_states':dict(pre),
-                      'annual_ending_evidence':dict(annual),'interim_ending_evidence':dict(interim),
-                      'source_cache_sha256':original_hash,'source_marker_sha256':marker_hash,
-                      'delta_entry_count':len(delta),'encrypted_delta_sha256':digest(delta_path),
-                      'production_data_modified':False,'production_usage_marker_modified':False,'official_krx_ratios_verified':False,
-                      'share_counts_independently_verified':False,'investment_decisions_authorized':False,'final_buy_signals':0,'final_ab_count':0}
-                  write_json(out/'collection_summary.json',report)
-                  print('ISOLATED_PRIORITY_COLLECTION_RESULT '+json.dumps(report,ensure_ascii=False),flush=True)
-                  # Run the existing evaluator against the scratch-enriched encrypted cache
-                  # in the local, nonpersistent Actions checkout. Restore bytes even on error.
-                  from v5_full_pipeline import run
-                  evaluation_dir=Path(tmp)/'evaluation'
-                  require(digest(original)==original_hash and digest(marker)==marker_hash,'PRIORITY_ORIGINAL_CHANGED')
-                  try:
-                      original.write_bytes(working.read_bytes())
-                      with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
-                          run(root,evaluation_dir,persist=False)
-                      s=json.loads((evaluation_dir/'summary.json').read_text())
-                      require(s['market_date']==DAY and s['scope_sha256']==scope['scope_sha256'] and s['final_ab_count']==0 and s['final_buy_signals']==0 and s['investment_decisions_authorized'] is False and s['financial_api_calls']==0 and s['snapshot_state']!='NEW_SNAPSHOT_ENCRYPTED','PRIORITY_EVALUATION_UNSAFE')
-                      counts=s['stage_counts']
-                      result={'state':'ISOLATED_PRIORITY_POST_COLLECTION_REVIEW_ONLY','market_date':DAY,'scope_sha256':scope['scope_sha256'],
-                          'dart_verified_research_grade_counts':counts['dart_verified_research_grade_counts'],
-                          'dart_verified_research_states':counts['dart_verified_research_states'],
-                          'dart_reported_eps_states':counts['dart_reported_eps_states'],'dart_bps_states':counts['dart_bps_states'],
-                          'dart_kis_comparison_states':counts['dart_kis_comparison_states'],'collection_api_calls':client.calls,
-                          'evaluation_api_calls':0,'production_data_modified':False,'official_krx_ratios_verified':False,
-                          'final_ab_count':0,'final_buy_signals':0,'investment_decisions_authorized':False}
-                      write_json(out/'evaluation_summary.json',result)
-                      print('ISOLATED_PRIORITY_EVALUATION_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
-                  finally:
-                      original.write_bytes(original_bytes)
-                  require(digest(original)==original_hash and digest(marker)==marker_hash,'PRIORITY_RESTORE_FAILED')
+              original=root/CACHE_REL;delta_path=artifact/'encrypted-target-delta.aes'
+              require(digest(original)==CACHE_HASH and digest(marker)==MARKER_HASH and digest(delta_path)==DELTA_HASH,'REPLAY_EXACT_BYTES_MISMATCH')
+              c=json.loads((artifact/'collection_summary.json').read_text());e=json.loads((artifact/'evaluation_summary.json').read_text())
+              require(c['market_date']==e['market_date']==DAY and c['source_commit']==SOURCE and str(c['run_id'])==RUN and c['scope_sha256']==e['scope_sha256']==EXPECTED_SCOPE,'REPLAY_RUN_BINDING')
+              require(c['source_cache_sha256']==CACHE_HASH and c['source_marker_sha256']==MARKER_HASH and c['encrypted_delta_sha256']==DELTA_HASH and c['planned_tasks']==18 and c['api_calls']==18 and c['cache_updates_in_scratch']==11 and c['delta_entry_count']==18,'REPLAY_DELTA_BINDING')
+              require(e['dart_verified_research_grade_counts']=={'B':1} and e['final_ab_count']==e['final_buy_signals']==0 and e['official_krx_ratios_verified'] is False and e['evaluation_api_calls']==0,'REPLAY_PREVIOUS_RESULT')
+              key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');cipher(key)
+              initial=load_cache(original,key);delta=load_cache(delta_path,key)
+              require(set(delta)==set(tasks) and len(delta)==18,'REPLAY_DELTA_SCOPE')
+              accepted={};rejected=Counter()
+              for k,v in delta.items():
+                  t=tasks[k];require(isinstance(v,dict) and v.get('task')==t and v!=initial.get(k),'REPLAY_DELTA_TASK_MISMATCH')
+                  state=classify(v,t)
+                  if state=='SAVED_COMMON_ONLY_PROOF':accepted[k]=v
+                  else:rejected[state]+=1
+              require(len(accepted)==11 and Counter(tasks[k]['period'] for k in accepted)=={'annual':9,'q3':2} and rejected=={'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS':7},'REPLAY_PROOF_COUNT_CHANGED')
+              # Overlay exact prior result in RAM, including seven HOLD entries;
+              # failed entries remain HOLD, never promoted. No production writes.
+              entries={**initial,**delta}
+              from v5_full_pipeline import run_stages
+              from v5_full_kis_evaluation import reader
+              scope2,metrics,links,holds,hashes=load_sources(root)
+              require(scope2['scope_sha256']==scope['scope_sha256'],'REPLAY_SCOPE_CHANGED')
+              market=csv_rows(root/'data/latest.csv')
+              model=reader(root)
+              # Deliberately do not load the KIS broker archive: public-source calculations only.
+              with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+                  snapshot,_,counts=run_stages(scope2,metrics,links,holds,market,model,None,[], 'NO_REVIEWED_SECTOR_RATIO_BUNDLE',entries,hashes,{},'20261225',root)
+              require(all(file_sha(root/p)==v for p,v in hashes.items()),'REPLAY_SOURCE_CHANGED')
+              require(digest(original)==CACHE_HASH and digest(marker)==MARKER_HASH,'REPLAY_PRODUCTION_CHANGED')
+              require(counts['dart_verified_research_grade_counts']=={'B':1},'REPLAY_RESEARCH_RESULT_CHANGED')
+              rows=[r for r in snapshot['rows'] if r['dart_verified_research'].get('verified_research_grade') in ('A','B')]
+              require(len(rows)==1 and rows[0]['dart_verified_research']['verified_research_grade']=='B' and rows[0]['dart_verified_research']['state']=='DART_SOURCE_VALIDATED_RESEARCH_AB','REPLAY_RESEARCH_CANDIDATE_MISMATCH')
+              require(all(r['dart_verified_research']['buy_signal'] is False and r['dart_verified_research']['investment_authorized'] is False and r['dart_verified_research']['official_krx_ratios_verified'] is False for r in snapshot['rows']),'REPLAY_UNSAFE_STATE')
+              report={'state':'SAVED_EVIDENCE_REPLAY_RESEARCH_ONLY','market_date':DAY,'source_run':RUN,'source_commit':SOURCE,'market_rows':len(market),'valid_ending_proofs_reused':len(accepted),'unresolved_ending_proofs':sum(rejected.values()),'new_financial_api_calls':0,'dart_research_grade_counts':counts['dart_verified_research_grade_counts'],'official_krx_per_pbr_verified':False,'final_ab_count':0,'final_buy_signals':0,'verified_fair_prices':0,'production_data_modified':False,'kis_archive_read':False,'final_blockers':['OFFICIAL_KRX_RATIO_SOURCE_MISSING','VERIFIED_FAIR_PRICE_CONTRACT_NOT_IMPLEMENTED','FINAL_GRADE_AND_SIGNAL_CONTRACT_NOT_IMPLEMENTED']}
+              print('OFFLINE_REPLAY_RESULT '+json.dumps(report,ensure_ascii=False),flush=True)
+              # Default is aggregate-only. Explicit dispatch choice permits only the single stock identity
+              # and DART-based research grade, not company financial values or any KIS/secret/archive data.
+              if publication=='public-candidate-id-and-research-grade':
+                  r=rows[0];mr=index(market,'ISU_CD')[r['code']]
+                  print('PUBLIC_SOURCE_RESEARCH_CANDIDATE '+json.dumps({'code':r['code'],'name':mr['ISU_NM'],'market_date':DAY,'research_grade':r['dart_verified_research']['verified_research_grade'],'final_grade':None,'buy_signal':False},ensure_ascii=False),flush=True)
+              elif publication!='aggregate-only':raise ValueError('INVALID_PUBLICATION_CHOICE')
 
           if __name__=='__main__':
-              try:
-                  collect(Path.cwd().resolve(),Path('/tmp/v5-priority-isolated'))
+              try:replay(Path.cwd().resolve(),Path('/tmp/v5-replay-input'),os.environ.get('PUBLICATION','aggregate-only'))
               except Exception as exc:
-                  print('ISOLATED_PRIORITY_BLOCKED',type(exc).__name__,flush=True)
+                  print('OFFLINE_REPLAY_BLOCKED',type(exc).__name__,flush=True)
                   raise SystemExit(1) from None
-          PY
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
-        with:
-          name: krx-v5-isolated-priority-share-review
-          path: |
-            /tmp/v5-priority-isolated/collection_summary.json
-            /tmp/v5-priority-isolated/evaluation_summary.json
-            /tmp/v5-priority-isolated/encrypted-target-delta.aes
-          if-no-files-found: warn
-          retention-days: 7
+          PYTHON
