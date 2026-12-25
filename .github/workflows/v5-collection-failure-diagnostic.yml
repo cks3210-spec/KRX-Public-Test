@@ -1,6 +1,18 @@
 name: KRX v5 Collection Failure Diagnostic
 'on':
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Select public-data-probe for an isolated FSC API historical test'
+        type: choice
+        options:
+          - diagnose
+          - public-data-probe
+        default: diagnose
+      target_date:
+        description: 'Historical KRX archive date (YYYYMMDD; blank = latest)'
+        type: string
+        default: '20261223'
   workflow_run:
     workflows: ['KRX v5 KIS Daily Valuation']
     types: [completed]
@@ -13,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   diagnose:
-    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')) }}
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode != 'public-data-probe') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -167,3 +179,266 @@ jobs:
           name: krx-v5-collection-failure-diagnostic
           path: /tmp/krx-collection-diagnostic/status.json
           if-no-files-found: ignore
+  public-data-probe:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'public-data-probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Compare FSC public data API against saved KRX historical archive
+        env:
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          PROBE_DATE: ${{ inputs.target_date }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'git diff --exit-code' EXIT
+          cat > /tmp/krx_public_data_probe.py <<'PYTHON'
+          """Read-only FSC public data schema and historical market reconciliation."""
+          import csv
+          import datetime as dt
+          import json
+          import os
+          import re
+          import sys
+          from collections import Counter
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import unquote, urlencode
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          ENDPOINT = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3"
+          DOC = "https://www.data.go.kr/data/15094808/openapi.do"
+          ROW_LIMIT = 1000
+          MAX_PAGES = 8
+          MAX_BYTES = 6 * 1024 * 1024
+          MARKETS = {"KOSPI", "KOSDAQ", "KONEX"}
+          FIELDS = ("market", "close", "cap", "volume", "name")
+
+          class Hold(Exception):
+              pass
+
+          def require(ok, code):
+              if not ok:
+                  raise Hold(code)
+
+          def integer(value, code):
+              s = str(value).strip()
+              require(re.fullmatch(r"[0-9]+", s) is not None, code)
+              return int(s)
+
+          def code6(value):
+              s = str(value).strip()
+              if re.fullmatch(r"A[0-9A-Z]{6}", s):
+                  s = s[1:]
+              require(re.fullmatch(r"[0-9A-Z]{6}", s) is not None, "INVALID_STOCK_CODE")
+              return s
+
+          def market_name(value):
+              s = str(value).strip().upper()
+              s = {"유가증권":"KOSPI", "유가증권시장":"KOSPI", "코스피":"KOSPI",
+                   "코스닥":"KOSDAQ", "코넥스":"KONEX"}.get(s, s)
+              require(s in MARKETS, "UNKNOWN_MARKET_CATEGORY")
+              return s
+
+          def date8(value):
+              require(re.fullmatch(r"[0-9]{8}", value) is not None, "INVALID_TARGET_DATE")
+              try:
+                  dt.datetime.strptime(value, "%Y%m%d")
+              except ValueError:
+                  raise Hold("INVALID_TARGET_DATE")
+              return value
+
+          def archive_rows(root, day):
+              path = root / "data/v5_official_market_archive" / (day + ".csv")
+              require(path.is_file(), "KRX_ARCHIVE_NOT_FOUND")
+              def load(p):
+                  with p.open(encoding="utf-8-sig", newline="") as f:
+                      reader = csv.DictReader(f)
+                      out = {}
+                      for row in reader:
+                          require(None not in row and row["BAS_DD"] == day, "KRX_ARCHIVE_DATE_MISMATCH")
+                          c = code6(row["ISU_CD"])
+                          require(c not in out, "KRX_ARCHIVE_DUPLICATE")
+                          m = market_name(row["MARKET"])
+                          require(m in {"KOSPI", "KOSDAQ"}, "KRX_ARCHIVE_MARKET_MISMATCH")
+                          out[c] = dict(market=m, close=integer(row["TDD_CLSPRC"], "KRX_ARCHIVE_PRICE_INVALID"),
+                                        cap=integer(row["MKTCAP"], "KRX_ARCHIVE_CAP_INVALID"),
+                                        volume=integer(row["ACC_TRDVOL"], "KRX_ARCHIVE_VOLUME_INVALID"),
+                                        name=row["ISU_NM"].strip())
+                  return out
+              out = load(path)
+              require(bool(out), "KRX_ARCHIVE_EMPTY")
+              summary = json.loads((root / "data/summary.json").read_text(encoding="utf-8-sig"))
+              if summary["latest_trading_date"] == day:
+                  require(out == load(root / "data/latest.csv"), "KRX_LATEST_ARCHIVE_MISMATCH")
+                  n = Counter(r["market"] for r in out.values())
+                  require(n["KOSPI"] == summary["kospi_rows_latest"] and n["KOSDAQ"] == summary["kosdaq_rows_latest"],
+                          "KRX_ARCHIVE_COUNT_MISMATCH")
+              return out
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          def fetch_page(key, day, page, report):
+              query = urlencode(dict(serviceKey=key, basDt=day, pageNo=page,
+                                     numOfRows=ROW_LIMIT, resultType="json"))
+              request = Request(ENDPOINT + "?" + query, headers={"Accept": "application/json"})
+              report["api_calls"] += 1
+              try:
+                  with build_opener(NoRedirect()).open(request, timeout=35) as res:
+                      raw = res.read(MAX_BYTES + 1)
+              except HTTPError as e:
+                  raise Hold("HTTP_" + str(e.code))
+              except (URLError, TimeoutError, OSError):
+                  raise Hold("NETWORK_OR_TIMEOUT")
+              require(len(raw) <= MAX_BYTES, "RESPONSE_TOO_LARGE")
+              try:
+                  return json.loads(raw.decode("utf-8-sig"))
+              except (UnicodeError, ValueError):
+                  raise Hold("NON_JSON_RESPONSE")
+
+          def parse_page(payload, number):
+              require(isinstance(payload, dict), "INVALID_RESPONSE_ENVELOPE")
+              env = payload.get("response", payload)
+              header = env.get("header") if isinstance(env, dict) else None
+              require(isinstance(header, dict), "MISSING_RESPONSE_HEADER")
+              result = str(header.get("resultCode", "")).strip()
+              if result not in ("00", "0000", "0"):
+                  # The code alone is safe to report, never raw message, URL or body.
+                  raise Hold("API_RESULT_" + result if re.fullmatch(r"[0-9]{1,4}", result) else "API_RESULT_REJECTED")
+              body = env.get("body")
+              require(isinstance(body, dict), "MISSING_RESPONSE_BODY")
+              total = integer(body.get("totalCount"), "INVALID_TOTAL_COUNT")
+              page = integer(body.get("pageNo"), "INVALID_PAGE_NUMBER")
+              size = integer(body.get("numOfRows"), "INVALID_PAGE_SIZE")
+              require(page == number and 0 < size <= ROW_LIMIT, "PAGINATION_MISMATCH")
+              items = body.get("items")
+              if items in (None, "", {}):
+                  rows = []
+              else:
+                  require(isinstance(items, dict), "INVALID_ITEMS")
+                  rows = items.get("item", [])
+                  if isinstance(rows, dict):
+                      rows = [rows]
+                  require(isinstance(rows, list), "INVALID_ROWS")
+              expected = max(0, min(size, total - (page - 1) * size))
+              require(len(rows) == expected, "PAGE_ROW_COUNT_MISMATCH")
+              return total, size, rows
+
+          def collect(day, get_page, report):
+              all_codes = set()
+              rows = {}
+              known_total = known_size = None
+              excluded = 0
+              for page in range(1, MAX_PAGES + 1):
+                  total, size, items = parse_page(get_page(page), page)
+                  if page == 1:
+                      known_total, known_size = total, size
+                      report["portal_total_rows_reported"] = total
+                      require(total > 0, "NO_DATA_FOR_TARGET_DATE")
+                      require(total <= MAX_PAGES * size, "PAGE_LIMIT_EXCEEDED")
+                  require(total == known_total and size == known_size, "PAGINATION_TOTAL_CHANGED")
+                  for item in items:
+                      require(isinstance(item, dict), "INVALID_ROW")
+                      require(str(item.get("basDt", "")) == day, "PORTAL_DATE_MISMATCH")
+                      c = code6(item.get("srtnCd"))
+                      require(c not in all_codes, "PORTAL_DUPLICATE_CODE")
+                      all_codes.add(c)
+                      m = market_name(item.get("mrktCtg") or item.get("mrktCls"))
+                      if m == "KONEX":
+                          excluded += 1
+                          continue
+                      name = item.get("itmsNm")
+                      require(isinstance(name, str) and bool(name.strip()), "PORTAL_NAME_MISSING")
+                      rows[c] = dict(market=m, name=name.strip(),
+                                     close=integer(item.get("clpr"), "PORTAL_PRICE_INVALID"),
+                                     volume=integer(item.get("trqu"), "PORTAL_VOLUME_INVALID"),
+                                     cap=integer(item.get("mrktTotAmt"), "PORTAL_CAP_INVALID"),
+                                     listed_shares=integer(item.get("lstgStCnt"), "PORTAL_LISTED_SHARES_INVALID"))
+                  if page * size >= total:
+                      break
+              require(len(all_codes) == known_total, "TOTAL_ROWS_MISMATCH")
+              require(bool(rows), "NO_KOSPI_KOSDAQ_ROWS")
+              report.update(portal_kospi_kosdaq_rows=len(rows), excluded_konex_rows=excluded)
+              return rows
+
+          def compare(old, new):
+              common = old.keys() & new.keys()
+              same = {f: sum(old[c][f] == new[c][f] for c in common) for f in FIELDS}
+              shares = sum(new[c]["listed_shares"] > 0 and
+                           new[c]["close"] * new[c]["listed_shares"] == new[c]["cap"] for c in new)
+              result = dict(archive_rows=len(old), common_codes=len(common), missing_codes=len(old.keys()-new.keys()),
+                            extra_codes=len(new.keys()-old.keys()), matched=same,
+                            listed_share_arithmetic_matches=shares,
+                            listed_share_arithmetic_rows=len(new))
+              result["exact_match"] = (len(common) == len(old) == len(new) and
+                                       all(n == len(common) for n in same.values()) and shares == len(new))
+              return result
+
+          def self_test():
+              day = "20261223"
+              old = {"0001A0": dict(market="KOSDAQ", name="TEST", close=100, volume=0, cap=100000)}
+              x = dict(basDt=day, srtnCd="A0001A0", mrktCtg="KOSDAQ", itmsNm="TEST",
+                       clpr="100", trqu=0, mrktTotAmt=100000, lstgStCnt=1000)
+              def payload(items, total=1, page=1, size=1):
+                  return {"response":{"header":{"resultCode":"00"},
+                         "body":{"totalCount":total,"pageNo":page,"numOfRows":size,"items":{"item":items}}}}
+              assert compare(old, collect(day, lambda _: payload([x]), {}))["exact_match"]
+              assert compare(old, collect(day, lambda _: payload([dict(x, clpr="99")]), {}))["exact_match"] is False
+              assert compare(old, collect(day, lambda _: payload([dict(x, srtnCd="005930")]), {}))["missing_codes"] == 1
+              for bad in (payload([dict(x, basDt="20261222")]), payload([x,x],2,1,2),
+                          payload([],1), payload([x],1,2), {"header":{"resultCode":"30"}}):
+                  try:
+                      collect(day, lambda _: bad, {})
+                  except Hold:
+                      pass
+                  else:
+                      raise AssertionError("invalid response accepted")
+              assert compare(old, collect(day, lambda _: payload(x), {}))["exact_match"]
+              assert compare(old, collect(day, lambda _: {"header":payload(x)["response"]["header"],
+                           "body":payload(x)["response"]["body"]}, {}))["exact_match"]
+              print("PUBLIC_DATA_PROBE_SELF_TEST_PASS")
+
+          def main():
+              report = {"state":"PUBLIC_DATA_PROBE_HOLD","source":"금융위원회_주식시세정보",
+                        "source_document":DOC,"api_calls":0,"production_data_modified":False,
+                        "investment_decisions_authorized":False,"final_buy_signals":0}
+              try:
+                  day = date8(os.environ.get("PROBE_DATE", "").strip() or
+                              json.loads(Path("data/summary.json").read_text(encoding="utf-8-sig"))["latest_trading_date"])
+                  report["target_date"] = day
+                  old = archive_rows(Path.cwd(), day)
+                  report["archive_rows"] = len(old)
+                  key = os.environ.get("PUBLIC_DATA_API_KEY", "").strip()
+                  require(bool(key), "MISSING_PUBLIC_DATA_API_KEY")
+                  # GitHub may contain either the decoded key or its percent-encoded form.
+                  key = unquote(key)
+                  new = collect(day, lambda p: fetch_page(key, day, p, report), report)
+                  report.update(compare(old, new))
+                  report["state"] = ("PUBLIC_DATA_PROBE_EXACT_MATCH" if report["exact_match"] else
+                                     "PUBLIC_DATA_PROBE_RECONCILIATION_REQUIRED")
+              except Hold as e:
+                  report["reason"] = str(e)
+              except (OSError, KeyError, ValueError, TypeError, AttributeError):
+                  report["reason"] = "INPUT_OR_RESPONSE_SCHEMA_INVALID"
+              # Aggregate only: never disclose API key, request URL, raw data or stock codes.
+              line = json.dumps(report, ensure_ascii=False, indent=2)
+              print("PUBLIC_DATA_PROBE_RESULT " + json.dumps(report, ensure_ascii=False))
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                  f.write("### FSC public stock price historical comparison\n\n```json\n" + line + "\n```\n")
+              return 0 if report["state"] == "PUBLIC_DATA_PROBE_EXACT_MATCH" else 1
+
+          if __name__ == "__main__":
+              self_test()
+              if "--self-test" not in sys.argv:
+                  sys.exit(main())
+          PYTHON
+          python -m py_compile /tmp/krx_public_data_probe.py
+          python /tmp/krx_public_data_probe.py
