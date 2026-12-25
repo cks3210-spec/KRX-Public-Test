@@ -13,6 +13,7 @@ BASE='https://opendart.fss.or.kr/api/'
 REPORTS={'annual':'11011','q1':'11013','half':'11012','q3':'11014'}
 MAX_CALLS=1000
 PARSER_VERSION=6
+ENDING_PROOF_VERSION=2
 LIMIT=40*1024*1024
 AAD=b'KRX-V5-DART-SHARE-EVIDENCE-FULL-V1'
 
@@ -31,25 +32,49 @@ def number(v):
 def ending(data,corp,rc,year,period):
     if data.get('status')!='000': return {'state':'API_'+str(data.get('status','UNKNOWN')) if re.fullmatch(r'\d{3}',str(data.get('status',''))) else 'API_UNEXPECTED'}
     rows=data.get('list',[])
-    candidates=[r for r in rows if str(r.get('se','')).strip() in ('보통주','보통주식') and r.get('corp_code')==corp and r.get('rcept_no')==rc]
+    if not isinstance(rows,list) or not rows or any(not isinstance(x,dict) for x in rows):return {'state':'HOLD_INVALID_RESPONSE'}
+    # The official API defines issued = treasury + distributed. A missing
+    # treasury cell is not treated as zero: only exact independent arithmetic
+    # from two explicit numeric cells may establish it.
+    def qty_cell(v):
+        if isinstance(v,bool):return None,False
+        if v is None or (isinstance(v,str) and v.strip() in ('','-','–','—')):return None,True
+        t=str(v).strip()
+        if not re.fullmatch(r'(?:[0-9]{1,18}|[0-9]{1,3}(?:,[0-9]{3}){1,5})',t):return None,False
+        return int(t.replace(',','')),True
+    def qty(x):
+        cells=[qty_cell(x.get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')]
+        if not all(ok for _,ok in cells):return None
+        issued,treasury,dist=(v for v,_ in cells)
+        if issued is None or dist is None or issued<dist:return None
+        if treasury is None:treasury=issued-dist
+        return (issued,treasury,dist) if issued==treasury+dist else None
+    cls=lambda x:re.sub(r'\s+','',str(x.get('se','')))
+    candidates=[r for r in rows if cls(r) in ('보통주','보통주식') and r.get('corp_code')==corp and r.get('rcept_no')==rc]
     if len(candidates)!=1:return {'state':'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS'}
-    r=candidates[0]; issued,treasury,dist=[number(r.get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')]
-    if None in (issued,treasury,dist) or not (issued>=dist>0 and issued-treasury==dist):return {'state':'HOLD_SHARE_ARITHMETIC'}
+    r=candidates[0]; values=qty(r)
+    if values is None or values[2]<=0:return {'state':'HOLD_SHARE_ARITHMETIC'}
+    issued,treasury,dist=values
     try:d=dt.date.fromisoformat(r['stlm_dt'])
     except (KeyError,TypeError,ValueError):return {'state':'HOLD_PERIOD_DATE'}
     expected={'annual':'12-31','q1':'03-31','half':'06-30','q3':'09-30'}[period]
     if d.isoformat()!=year+'-'+expected:return {'state':'HOLD_PERIOD_DATE'}
-    # Exact same receipt/period total must equal common stock. Never infer zero
-    # from blank or dash; do not certify a missing total or a non-common class.
+    # Each share class is nonnegative. An explicit total issued/distributed
+    # equal to the common issued/distributed proves that every other included
+    # class has zero issued/distributed (and thus zero treasury). Blank/dash
+    # cells do NOT establish zero on their own: the verified total is essential.
     proof='HOLD_TOTAL_OR_OTHER_CLASS_UNCONFIRMED'
-    def qty(x):return tuple(number(x.get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co'))
-    cls=lambda x:re.sub(r'\s+','',str(x.get('se','')))
     bound=all(x.get('corp_code')==corp and x.get('rcept_no')==rc and x.get('stlm_dt')==d.isoformat() for x in rows)
     totals=[x for x in rows if cls(x) in ('합계','총계','계')]
     others=[x for x in rows if cls(x) not in ('보통주','보통주식','합계','총계','계')]
-    if bound and len(totals)==1 and qty(totals[0])==(issued,treasury,dist) and all(qty(x)==(0,0,0) for x in others):
+    def zero_or_unspecified(x):
+        if not cls(x):return False
+        cells=[qty_cell(x.get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')]
+        return all(ok and v in (None,0) for v,ok in cells)
+    if bound and len(totals)==1 and qty(totals[0])==(issued,treasury,dist) and all(zero_or_unspecified(x) for x in others):
         proof='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
-    return {'state':'ENDING_COMMON_SHARE_CANDIDATE','issued':issued,'treasury':treasury,'ending_common_shares':dist,'equity_date':d.isoformat(),'receipt':rc,'source':'stockTotqySttus','capital_structure_state':proof}
+    return {'state':'ENDING_COMMON_SHARE_CANDIDATE','issued':issued,'treasury':treasury,'ending_common_shares':dist,'equity_date':d.isoformat(),'receipt':rc,'source':'stockTotqySttus','capital_structure_state':proof,'ending_proof_version':ENDING_PROOF_VERSION,
+            'treasury_basis':'REPORTED' if qty_cell(r.get('tesstk_co'))[0] is not None else 'EXACT_ISSUED_MINUS_DISTRIBUTED'}
 
 def tag(x):return x.tag.split('}')[-1].upper() if isinstance(x.tag,str) else ''
 def norm(s):return re.sub(r'\s+','',s).lower()
@@ -409,6 +434,7 @@ def retry_metadata(task,result,previous,day):
     metadata={'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':state,
               'parser_version':PARSER_VERSION,'xml_error_types':result.get('xml_error_types',{}),
               'partial_review_rows':[],'document_sha256':''}
+    if task['kind']=='ending':metadata['ending_proof_version']=ENDING_PROOF_VERSION
     delay=7; repeated=False
     digest=result.get('document_sha256','')
     if task['kind']=='weighted' and state in XML_FAILURE_STATES and re.fullmatch(r'[0-9a-f]{64}',digest):
@@ -453,20 +479,29 @@ def priority_research_codes(scope,metrics,links):
     return result
 
 
-def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,priority_codes=None):
-    counts=Counter();changed=metadata=0;priority_codes=priority_codes or set()
+def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,priority_codes=None,quality_codes=None):
+    counts=Counter();changed=metadata=0;priority_codes=priority_codes or set();quality_codes=quality_codes or set()
+    assert quality_codes<=priority_codes
+    def unresolved_ending_upgrade(entry,task):
+        return (day and task['kind']=='ending' and task['code'] in priority_codes
+                and entry['result'].get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+                and entry.get('capital_structure_upgrade_version',entry['result'].get('ending_proof_version',0))!=ENDING_PROOF_VERSION
+                and day>=entry.get('capital_structure_upgrade_retry_after',''))
+    def retry_improved_ending(entry,task):
+        if not (day and task['kind']=='ending' and task['code'] in priority_codes and isinstance(entry,dict) and entry.get('task')==task):return False
+        r=entry.get('result',{})
+        return r.get('ending_proof_version',0)!=ENDING_PROOF_VERSION and r.get('last_failure_state') in ('HOLD_SHARE_ARITHMETIC','HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS')
     def priority(item):
         tid,task=item; prior=entries.get(tid,{})
         prior=prior if isinstance(prior,dict) else {}
         info=prior.get('result',{});info=info if isinstance(info,dict) else {}
         known=prior.get('task')==task and info.get('last_document_failure_state',info.get('last_failure_state')) in XML_FAILURE_STATES
-        return (task['kind']!='ending',task['code'] not in priority_codes,known,tid)
+        return (task['kind']!='ending',task['code'] not in quality_codes,task['code'] not in priority_codes,known,tid)
     for tid,task in sorted(tasks.items(),key=priority):
         old=entries.get(tid);old_ok=reusable(old,task)
-        upgrade=bool(old_ok and day and task['kind']=='ending' and task['code'] in priority_codes
-            and 'capital_structure_state' not in old['result'] and not old.get('capital_structure_upgrade_attempted'))
+        upgrade=bool(old_ok and unresolved_ending_upgrade(old,task))
         if old_ok and not upgrade:counts['CACHE_REUSED']+=1;continue
-        if cooldown(entries.get(tid),task,day):counts['PENDING_RETRY_COOLDOWN']+=1;continue
+        if cooldown(entries.get(tid),task,day) and not retry_improved_ending(old,task):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
         if xml_diagnostics is not None:
@@ -483,15 +518,25 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,p
         # response stores retry metadata only, never substitutes for evidence.
         entry={'task':task,'result':result}
         if upgrade:
-            # A one-time proof upgrade of a legacy positive candidate cannot erase
-            # or change its existing common numbers. No repeat on the same receipt.
+            # Preserve existing immutable good numbers. A transport/API failure
+            # does not permanently consume the proof upgrade. Retry once after
+            # a bounded delay; a conclusive new-version response ends upgrades.
             if client.calls==before:continue
             fields=('issued','treasury','ending_common_shares','receipt','equity_date')
             same=all(result.get(k)==old['result'].get(k) for k in fields)
             if reusable(entry,task) and same:
-                entries[tid]={**entry,'capital_structure_upgrade_attempted':True};changed+=1
+                entries[tid]={**entry,'capital_structure_upgrade_attempted':True,'capital_structure_upgrade_version':ENDING_PROOF_VERSION};changed+=1
             else:
-                entries[tid]={**old,'capital_structure_upgrade_attempted':True};metadata+=1
+                state=result['state']
+                if state in ('HOLD_REQUEST_FAILED','HOLD_INVALID_RESPONSE') or state.startswith('API_'):
+                    next_day=(dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)).strftime('%Y%m%d')
+                    entries[tid]={**old,'capital_structure_upgrade_attempted':True,'capital_structure_upgrade_retry_after':next_day}
+                    # Remove an earlier version marker if present; do not mark
+                    # this version consumed by a temporary failure.
+                    entries[tid].pop('capital_structure_upgrade_version',None)
+                else:
+                    entries[tid]={**old,'capital_structure_upgrade_attempted':True,'capital_structure_upgrade_version':ENDING_PROOF_VERSION}
+                metadata+=1
             save_cache(path,entries,key);continue
         if reusable(entry,task):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
@@ -589,11 +634,28 @@ def self_test():
     drow=data['list'][0]; total={**drow,'se':'합계'}
     proof=ending({'status':'000','list':[drow,total]},task['corp_code'],rc,task['year'],task['period'])
     assert proof['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+    def end(rows):return ending({'status':'000','list':rows},task['corp_code'],rc,task['year'],task['period'])
+    blank_common={**drow,'se':'보 통 주','tesstk_co':'-'}
+    blank_total={**total,'tesstk_co':'-'}
+    empty_class={**drow,'se':'우선주','istc_totqy':'-','tesstk_co':'-','distb_stock_co':'-'}
+    res=end([blank_common,blank_total,empty_class])
+    assert res['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' and res['treasury']==5 and res['treasury_basis']=='EXACT_ISSUED_MINUS_DISTRIBUTED'
+    zero_common={**blank_common,'distb_stock_co':'100'}
+    zero_total={**blank_total,'distb_stock_co':'100'}
+    assert end([zero_common,zero_total,empty_class])['treasury']==0
+    assert end([blank_common,empty_class])['capital_structure_state'].startswith('HOLD_')
+    assert end([blank_common,{**blank_total,'distb_stock_co':'-'}])['capital_structure_state'].startswith('HOLD_')
+    assert end([blank_common,{**blank_total,'istc_totqy':'110'}])['capital_structure_state'].startswith('HOLD_')
+    assert end([blank_common,blank_total,{**empty_class,'istc_totqy':'1'}])['capital_structure_state'].startswith('HOLD_')
+    assert end([{**blank_common,'istc_totqy':'1,00'},blank_total])['state']=='HOLD_SHARE_ARITHMETIC'
+    assert end([{**blank_common,'tesstk_co':'unknown'},blank_total])['state']=='HOLD_SHARE_ARITHMETIC'
+    assert end([blank_common,blank_total,{**empty_class,'stlm_dt':'2026-06-30'}])['capital_structure_state'].startswith('HOLD_')
+    print('EXACT_TOTAL_AND_SHARE_ARITHMETIC_SELF_TEST_PASS 9')
     other={**drow,'se':'우선주','istc_totqy':'1','tesstk_co':'0','distb_stock_co':'1'}
     assert ending({'status':'000','list':[drow,total,other]},task['corp_code'],rc,task['year'],task['period'])['capital_structure_state'].startswith('HOLD_')
     assert ending({'status':'000','list':[drow,{**total,'rcept_no':'20261114000001'}]},task['corp_code'],rc,task['year'],task['period'])['capital_structure_state'].startswith('HOLD_')
     from tempfile import TemporaryDirectory
-    legacy_result={k:v for k,v in result.items() if k!='capital_structure_state'}
+    legacy_result={k:v for k,v in result.items() if k not in ('capital_structure_state','ending_proof_version','treasury_basis')}
     class Upgrade:
         def __init__(self,body):self.calls=0;self.limit=1;self.stop=False;self.deadline=time.monotonic()+10;self.body=body
         def get(self,*args):self.calls+=1;return self.body
@@ -610,6 +672,25 @@ def self_test():
         assert failed['x']['result']==legacy_result and failed['x']['capital_structure_upgrade_attempted']
         clt=Upgrade(None);run_collection({'x':task},failed,clt,cache,key,day,priority_codes={task['code']})
         assert clt.calls==0
+        next_day=(dt.datetime.strptime(day,'%Y%m%d').date()+dt.timedelta(days=7)).strftime('%Y%m%d')
+        clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}))
+        run_collection({'x':task},failed,clt,cache,key,next_day,priority_codes={task['code']})
+        assert clt.calls==1 and failed['x']['result']['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+        clt=Upgrade(None);run_collection({'x':task},failed,clt,cache,key,next_day,priority_codes={task['code']});assert clt.calls==0
+        pre_patch={k:v for k,v in result.items() if k not in ('ending_proof_version','treasury_basis')}
+        incomplete={'x':{'task':task,'result':pre_patch,'capital_structure_upgrade_attempted':True}}
+        clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}))
+        run_collection({'x':task},incomplete,clt,cache,key,day,priority_codes={task['code']})
+        assert clt.calls==1 and incomplete['x']['result']['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+        old_failure={'x':{'task':task,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':'HOLD_SHARE_ARITHMETIC'},'retry_after_market_date':'20261220'}}
+        clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}))
+        run_collection({'x':task},old_failure,clt,cache,key,day,priority_codes={task['code']})
+        assert clt.calls==1 and old_failure['x']['result']['capital_structure_state']=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+        # Quality-approved companies first, even if identifier sorts later.
+        qtask={**task,'code':'999999'};clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}));ordered={}
+        run_collection({'a':task,'z':qtask},ordered,clt,cache,key,day,priority_codes={task['code'],qtask['code']},quality_codes={qtask['code']})
+        assert clt.calls==1 and 'z' in ordered and 'a' not in ordered
+        print('ENDING_PRIORITY_AND_RECOVERY_SELF_TEST_PASS 5')
     _,extra=plan_scope(scope,metrics,{'decisions':decisions},[],{codes[0]})
     assert len(extra)==len(tasks)+1 and any(t['code']==codes[0] and t['kind']=='ending' and t['period']=='annual' for t in extra.values())
     print('COMMON_ONLY_TOTAL_PROOF_SELF_TEST_PASS')
@@ -702,13 +783,19 @@ def main():
     from v5_full_financial_evaluation import csv_rows
     market=index(csv_rows(a.root/'data/latest.csv'),'ISU_CD')
     priority_codes=priority_research_codes(scope,[{**m,'_priority_market_cap':market[m['code']]['MKTCAP']} for m in metrics],link)
+    from v5_full_financial_evaluation import evaluate
+    fin=evaluate(scope,metrics,link,holds)
+    quality_codes={r['code'] for r in fin['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority_codes
     report,tasks=plan_scope(scope,metrics,link,holds,priority_codes)
     path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={};xml_diagnostics=Counter()
     stop_reason='PLAN_ONLY';effective_seconds=0;started=time.monotonic()
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics,priority_codes);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
+        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics,priority_codes,quality_codes);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
         report['priority_research_codes']=len(priority_codes)
+        report['priority_quality_codes']=len(quality_codes)
+        report['priority_quality_ending_tasks']=sum(t['kind']=='ending' and t['code'] in quality_codes for t in tasks.values())
+        report['ending_proof_version']=ENDING_PROOF_VERSION
     report['planned_tasks']=len(tasks);report['api_calls']=calls;report['cache_updates']=changed;report['retry_metadata_updates']=metadata;report['collection_counts']=dict(counts);report['collection_requested']=a.collect;report['xml_error_types']=dict(xml_diagnostics);report['parser_version']=PARSER_VERSION
     report.update(collection_stop_reason=stop_reason,collection_time_budget_seconds=effective_seconds,collection_elapsed_seconds=round(time.monotonic()-started,1))
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
