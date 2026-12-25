@@ -6,8 +6,14 @@ name: KRX v5 Official Market Date Collector
         description: 'KRX trading date YYYYMMDD; blank = prior KRX session; reuse verified artifacts'
         required: false
         type: string
+      source_mode:
+        description: 'default = KRX; public-fallback = recovery after 13:00; self-test = offline only'
+        type: choice
+        options: [default, public-fallback, self-test]
+        default: default
   schedule:
-    - cron: '30 23 * * 0-4' # 08:30 KST, prior KRX session, calendar gated
+    - cron: '30 23 * * 0-4' # 08:30 KST, existing primary
+    - cron: '15 4 * * 1-5' # 13:15 KST, recovery only; no API if already verified
 permissions:
   contents: read
   actions: read
@@ -31,6 +37,9 @@ jobs:
       - name: Collect exact-session official KRX market snapshot and bounded gap batch
         env:
           KRX_API_KEY: ${{ secrets.KRX_API_KEY }}
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          GH_SCHEDULE: ${{ github.event.schedule || '' }}
+          SOURCE_MODE: ${{ inputs.source_mode || 'default' }}
           TARGET_DATE: ${{ inputs.target_date }}
           GH_EVENT_NAME: ${{ github.event_name }}
           GH_RUN_ID: ${{ github.run_id }}
@@ -64,6 +73,231 @@ jobs:
           OUT.mkdir(parents=True,exist_ok=True)
           now=dt.datetime.now(ZoneInfo('Asia/Seoul'))
           calendar=xcals.get_calendar('XKRX')
+          public_mode=(os.getenv('SOURCE_MODE')=='public-fallback' or os.getenv('GH_SCHEDULE')=='15 4 * * 1-5')
+          OFFICIAL_SOURCES={'KRX_OPEN_API','FSC_PUBLIC_DATA_PORTAL_KRX'}
+          BATCH_SOURCES={'KRX_OPEN_API','OFFICIAL_MARKET_COLLECTOR'}
+
+          # The independently verified 20261223 probe (run 51698669798) supplies this schema.
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import unquote, urlencode
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          PUBLIC_SOURCE='FSC_PUBLIC_DATA_PORTAL_KRX'
+          ENDPOINT = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3"
+          DOC = "https://www.data.go.kr/data/15094808/openapi.do"
+          ROW_LIMIT = 1000
+          MAX_PAGES = 8
+          MAX_BYTES = 6 * 1024 * 1024
+          MARKETS = {"KOSPI", "KOSDAQ", "KONEX"}
+          FIELDS = ("market", "close", "cap", "volume", "name")
+
+          class Hold(Exception):
+              pass
+
+          def require(ok, code):
+              if not ok:
+                  raise Hold(code)
+
+          def integer(value, code):
+              s = str(value).strip()
+              require(re.fullmatch(r"[0-9]+", s) is not None, code)
+              return int(s)
+
+          def code6(value):
+              s = str(value).strip()
+              if re.fullmatch(r"A[0-9A-Z]{6}", s):
+                  s = s[1:]
+              require(re.fullmatch(r"[0-9A-Z]{6}", s) is not None, "INVALID_STOCK_CODE")
+              return s
+
+          def market_name(value):
+              s = str(value).strip().upper()
+              s = {"유가증권":"KOSPI", "유가증권시장":"KOSPI", "코스피":"KOSPI",
+                   "코스닥":"KOSDAQ", "코넥스":"KONEX"}.get(s, s)
+              require(s in MARKETS, "UNKNOWN_MARKET_CATEGORY")
+              return s
+
+          def date8(value):
+              require(re.fullmatch(r"[0-9]{8}", value) is not None, "INVALID_TARGET_DATE")
+              try:
+                  dt.datetime.strptime(value, "%Y%m%d")
+              except ValueError:
+                  raise Hold("INVALID_TARGET_DATE")
+              return value
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          def fetch_page(key, day, page, report):
+              query = urlencode(dict(serviceKey=key, basDt=day, pageNo=page,
+                                     numOfRows=ROW_LIMIT, resultType="json"))
+              request = Request(ENDPOINT + "?" + query, headers={"Accept": "application/json"})
+              report["api_calls"] += 1
+              report["public_data_api_calls"] = report.get("public_data_api_calls", 0) + 1
+              try:
+                  with build_opener(NoRedirect()).open(request, timeout=35) as res:
+                      raw = res.read(MAX_BYTES + 1)
+              except HTTPError as e:
+                  raise Hold("HTTP_" + str(e.code))
+              except (URLError, TimeoutError, OSError):
+                  raise Hold("NETWORK_OR_TIMEOUT")
+              require(len(raw) <= MAX_BYTES, "RESPONSE_TOO_LARGE")
+              try:
+                  payload=json.loads(raw.decode("utf-8-sig"))
+                  report["page_hashes"].append({"page":page,"sha256":hashlib.sha256(raw).hexdigest()})
+                  return payload
+              except (UnicodeError, ValueError):
+                  raise Hold("NON_JSON_RESPONSE")
+
+          def parse_page(payload, number):
+              require(isinstance(payload, dict), "INVALID_RESPONSE_ENVELOPE")
+              env = payload.get("response", payload)
+              header = env.get("header") if isinstance(env, dict) else None
+              require(isinstance(header, dict), "MISSING_RESPONSE_HEADER")
+              result = str(header.get("resultCode", "")).strip()
+              if result not in ("00", "0000", "0"):
+                  # The code alone is safe to report, never raw message, URL or body.
+                  raise Hold("API_RESULT_" + result if re.fullmatch(r"[0-9]{1,4}", result) else "API_RESULT_REJECTED")
+              body = env.get("body")
+              require(isinstance(body, dict), "MISSING_RESPONSE_BODY")
+              total = integer(body.get("totalCount"), "INVALID_TOTAL_COUNT")
+              page = integer(body.get("pageNo"), "INVALID_PAGE_NUMBER")
+              size = integer(body.get("numOfRows"), "INVALID_PAGE_SIZE")
+              require(page == number and 0 < size <= ROW_LIMIT, "PAGINATION_MISMATCH")
+              items = body.get("items")
+              if items in (None, "", {}):
+                  rows = []
+              else:
+                  require(isinstance(items, dict), "INVALID_ITEMS")
+                  rows = items.get("item", [])
+                  if isinstance(rows, dict):
+                      rows = [rows]
+                  require(isinstance(rows, list), "INVALID_ROWS")
+              expected = max(0, min(size, total - (page - 1) * size))
+              require(len(rows) == expected, "PAGE_ROW_COUNT_MISMATCH")
+              return total, size, rows
+
+          def collect(day, get_page, report):
+              all_codes = set()
+              rows = {}
+              known_total = known_size = None
+              excluded = 0
+              for page in range(1, MAX_PAGES + 1):
+                  total, size, items = parse_page(get_page(page), page)
+                  if page == 1:
+                      known_total, known_size = total, size
+                      report["portal_total_rows_reported"] = total
+                      require(total > 0, "NO_DATA_FOR_TARGET_DATE")
+                      report["portal_page_size"]=size
+                      require(total <= MAX_PAGES * size, "PAGE_LIMIT_EXCEEDED")
+                  require(total == known_total and size == known_size, "PAGINATION_TOTAL_CHANGED")
+                  if "page_hashes" in report:
+                      report["page_hashes"][-1]["rows"]=len(items)
+                  for item in items:
+                      require(isinstance(item, dict), "INVALID_ROW")
+                      require(str(item.get("basDt", "")) == day, "PORTAL_DATE_MISMATCH")
+                      c = code6(item.get("srtnCd"))
+                      require(c not in all_codes, "PORTAL_DUPLICATE_CODE")
+                      all_codes.add(c)
+                      m = market_name(item.get("mrktCtg") or item.get("mrktCls"))
+                      if m == "KONEX":
+                          excluded += 1
+                          continue
+                      name = item.get("itmsNm")
+                      require(isinstance(name, str) and bool(name.strip()), "PORTAL_NAME_MISSING")
+                      rows[c] = dict(market=m, name=name.strip(),
+                                     close=integer(item.get("clpr"), "PORTAL_PRICE_INVALID"),
+                                     volume=integer(item.get("trqu"), "PORTAL_VOLUME_INVALID"),
+                                     cap=integer(item.get("mrktTotAmt"), "PORTAL_CAP_INVALID"),
+                                     listed_shares=integer(item.get("lstgStCnt"), "PORTAL_LISTED_SHARES_INVALID"))
+                  if page * size >= total:
+                      break
+              require(len(all_codes) == known_total, "TOTAL_ROWS_MISMATCH")
+              require(bool(rows), "NO_KOSPI_KOSDAQ_ROWS")
+              require(all(r["close"] > 0 and r["cap"] > 0 and r["listed_shares"] > 0 and
+                          r["close"]*r["listed_shares"] == r["cap"] for r in rows.values()), "PORTAL_LISTED_SHARE_ARITHMETIC_MISMATCH")
+              report.update(portal_kospi_kosdaq_rows=len(rows), excluded_konex_rows=excluded,
+                            listed_share_arithmetic_matches=len(rows))
+              return rows
+
+
+          def public_manifest(s, day, n, path):
+              def need(ok, reason):
+                  if not ok:raise ValueError(reason)
+              need(s.get('source')=='FSC_PUBLIC_DATA_PORTAL_KRX','PUBLIC_SOURCE_MISMATCH')
+              need(s.get('source_endpoints')==['https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3'],'PUBLIC_ENDPOINT_MISMATCH')
+              pages=s.get('page_hashes'); size=s.get('portal_page_size'); total=s.get('portal_total_rows_reported'); excluded=s.get('excluded_konex_rows')
+              need(type(size) is int and 1<=size<=1000 and type(total) is int and 0<total<=8000 and type(excluded) is int and excluded>=0,'PUBLIC_PAGINATION_METADATA')
+              need(isinstance(pages,list) and 1<=len(pages)<=8 and len(pages)==(total+size-1)//size,'PUBLIC_PAGE_COUNT')
+              for i,p in enumerate(pages,1):
+                  need(isinstance(p,dict) and p.get('page')==i and p.get('rows')==min(size,total-(i-1)*size) and isinstance(p.get('sha256'),str) and bool(re.fullmatch('[0-9a-f]{64}',p['sha256'])),'PUBLIC_PAGE_HASH_OR_COUNT')
+              need(n+excluded==total and s.get('portal_kospi_kosdaq_rows')==s.get('listed_share_arithmetic_matches')==n,'PUBLIC_TOTAL_OR_ARITHMETIC_MISMATCH')
+              h=hashlib.sha256(json.dumps(pages,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+              need(s.get('response_sha256')=={'KOSPI':h,'KOSDAQ':h},'PUBLIC_PAGE_MANIFEST_HASH_MISMATCH')
+              need(s.get('source_csv_sha256')==hashlib.sha256(path.read_bytes()).hexdigest(),'PUBLIC_CSV_HASH_MISMATCH')
+              with path.open(encoding='utf-8-sig',newline='') as f:
+                  rd=csv.DictReader(f)
+                  need('public_listed_shares' in (rd.fieldnames or []),'PUBLIC_LISTED_SHARES_COLUMN')
+                  observed=set()
+                  for r in rd:
+                      vals=[r.get(k,'') for k in ('TDD_CLSPRC','MKTCAP','public_listed_shares')]
+                      need(all(isinstance(v,str) and re.fullmatch('[0-9]+',v) for v in vals),'PUBLIC_LISTED_SHARE_INVALID')
+                      close,cap,shares=map(int,vals)
+                      need(close>0 and shares>0 and close*shares==cap and r['ISU_CD'] not in observed,'PUBLIC_LISTED_SHARE_ARITHMETIC_OR_CODE')
+                      observed.add(r['ISU_CD'])
+                  need(len(observed)==n,'PUBLIC_ROW_COUNT_MISMATCH')
+              verified=dt.datetime.fromisoformat(s.get('original_verified_at_kst') or s['verified_at_kst'])
+              need(verified.tzinfo is not None,'PUBLIC_TIMESTAMP_NO_TIMEZONE')
+              verified=verified.astimezone(ZoneInfo('Asia/Seoul'))
+              iso=dt.datetime.strptime(day,'%Y%m%d').date().isoformat()
+              cal=calendar
+              eligible=cal.next_session(iso).date()
+              need(verified.date()>eligible or (verified.date()==eligible and verified.hour>=13),'PUBLIC_BEFORE_PUBLICATION')
+              need(s.get('public_data_available_date')==eligible.strftime('%Y%m%d'),'PUBLIC_AVAILABILITY_DATE_MISMATCH')
+              return h
+
+          def public_capture(target, old_date, old_rows):
+              eligible=calendar.next_session(dt.datetime.strptime(target,'%Y%m%d').date().isoformat()).date()
+              if now.date()<eligible or (now.date()==eligible and now.hour<13):
+                  report.update(state='SKIPPED_PUBLIC_DATA_NOT_YET_PUBLISHED',market_date=target,reason='Public API available next KRX session from 13:00 KST')
+                  save();raise SystemExit(0)
+              report.update(source=PUBLIC_SOURCE,source_endpoints=[ENDPOINT],page_hashes=[],
+                            public_data_available_date=eligible.strftime('%Y%m%d'),public_data_api_calls=0)
+              key=os.getenv('PUBLIC_DATA_API_KEY','').strip()
+              require(bool(key),'MISSING_PUBLIC_DATA_API_KEY')
+              try:
+                  rows=collect(target,lambda p:fetch_page(unquote(key),target,p,report),report)
+              except Hold as exc:
+                  # Only our fixed safe error codes; never print query or key.
+                  report.update(state='BLOCKED_PUBLIC_DATA_VALIDATION',reason=str(exc))
+                  save();print(json.dumps(report,ensure_ascii=False));raise SystemExit(1) from None
+              counts=Counter(r['market'] for r in rows.values())
+              require(counts['KOSPI']>=500 and counts['KOSDAQ']>=1000 and len(rows)>=2000,'PUBLIC_INCOMPLETE_MARKET')
+              old,oldcounts=canonical_rows(pathlib.Path('data/latest.csv'),old_date)
+              if target>old_date:
+                  for m in ('KOSPI','KOSDAQ'):
+                      require(.95*oldcounts[m]<=counts[m]<=1.05*oldcounts[m],'PUBLIC_MARKET_COVERAGE_CHANGE_'+m)
+              result={(r['market'],c):(r['name'],r['close'],r['volume'],r['cap']) for c,r in rows.items()}
+              if target==old_date:require(result==old,'PUBLIC_SAME_DATE_CONFLICT')
+              h=hashlib.sha256(json.dumps(report['page_hashes'],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+              p=OUT/'official_daily_market.csv'; verified=dt.datetime.now(ZoneInfo('Asia/Seoul')).isoformat()
+              with p.open('w',encoding='utf-8-sig',newline='') as f:
+                  fields=['BAS_DD','MARKET','ISU_CD','ISU_NM','TDD_CLSPRC','ACC_TRDVOL','MKTCAP','source','retrieved_at_kst','source_sha256','public_listed_shares']
+                  w=csv.DictWriter(f,fieldnames=fields);w.writeheader()
+                  for c,r in sorted(rows.items()):
+                      w.writerow(dict(BAS_DD=target,MARKET=r['market'],ISU_CD=c,ISU_NM=r['name'],TDD_CLSPRC=r['close'],ACC_TRDVOL=r['volume'],MKTCAP=r['cap'],source=PUBLIC_SOURCE,retrieved_at_kst=verified,source_sha256=h,public_listed_shares=r["listed_shares"]))
+              report.update(state='VERIFIED_HISTORICAL_SNAPSHOT' if target<old_date else 'VERIFIED_OFFICIAL_MARKET_SNAPSHOT',
+                            market_date=target,market_counts=dict(counts),records_fetched=len(rows),
+                            response_sha256={'KOSPI':h,'KOSDAQ':h},source_csv_sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+                            verified_at_kst=verified,original_verified_at_kst=verified,
+                            original_source_run_id=report['github_run_id'],original_source_commit_sha=report['source_commit_sha'],
+                            newer_than_production=target>old_date,matching_production_date=target==old_date,
+                            ready_for_production_promotion=target>=old_date)
+              # Validate the exact artifact that the downstream promotion will read.
+              public_manifest(report,target,len(rows),p)
+              canonical_rows(p,target,report['response_sha256'],PUBLIC_SOURCE)
+              save();print(json.dumps(report,ensure_ascii=False))
+
           def new_report():
               return {'checked_kst':now.isoformat(),'state':'INIT',
                       'trigger_event':os.environ.get('GH_EVENT_NAME','UNKNOWN'),
@@ -103,7 +337,7 @@ jobs:
                   raise ValueError('EXISTING_MARKET_DUPLICATE')
               return next(iter(dates)),len(rows)
 
-          def canonical_rows(path, day, evidence=None):
+          def canonical_rows(path, day, evidence=None, source='KRX_OPEN_API'):
               fields={'BAS_DD','MARKET','ISU_CD','ISU_NM','TDD_CLSPRC','ACC_TRDVOL','MKTCAP'}
               if evidence is not None: fields|={'source','source_sha256'}
               result={}
@@ -120,7 +354,7 @@ jobs:
                           if not re.fullmatch(r'\d+',v):raise ValueError('INVALID_SNAPSHOT_NUMERIC')
                           vals.append(int(v))
                       if vals[0]<=0 or vals[2]<=0:raise ValueError('INVALID_SNAPSHOT_PRICE_CAP')
-                      if evidence is not None and (r['source']!='KRX_OPEN_API' or r['source_sha256']!=evidence[market]):
+                      if evidence is not None and (r['source']!=source or r['source_sha256']!=evidence[market]):
                           raise ValueError('ARTIFACT_ROW_PROVENANCE_MISMATCH')
                       result[key]=(r['ISU_NM'].strip(),*vals)
               c=Counter(k[0] for k in result)
@@ -130,6 +364,12 @@ jobs:
           def permanent_snapshot_matches(day):
               archive=pathlib.Path('data/v5_official_market_archive')/(day+'.csv')
               if not archive.is_file():return False
+              source_receipt=archive.with_suffix('.source.json')
+              summary=json.loads(pathlib.Path('data/summary.json').read_text(encoding='utf-8-sig'))
+              if summary.get('latest_trading_date')==day and summary.get('market_source')==PUBLIC_SOURCE and not source_receipt.is_file():raise ValueError('PUBLIC_ARCHIVE_RECEIPT_MISSING')
+              if source_receipt.is_file():
+                  receipt=json.loads(source_receipt.read_text(encoding='utf-8-sig'))
+                  if receipt.get('source')!=PUBLIC_SOURCE or receipt.get('market_date')!=day or receipt.get('archive_sha256')!=hashlib.sha256(archive.read_bytes()).hexdigest():raise ValueError('PUBLIC_ARCHIVE_RECEIPT_CONFLICT')
               left,_=canonical_rows(archive,day)
               right,_=canonical_rows(pathlib.Path('data/latest.csv'),day)
               if left!=right:raise ValueError('PERMANENT_ARCHIVE_LATEST_CONFLICT')
@@ -163,20 +403,25 @@ jobs:
                               raise RuntimeError('PRIOR_ARTIFACT_DOWNLOAD_FAILED_'+rid)
                       s=json.loads((root/'status.json').read_text(encoding='utf-8-sig'))
                       if s.get('state') in ('VERIFIED_OFFICIAL_MARKET_BATCH','BLOCKED_MARKET_BATCH'):
-                          if str(s.get('github_run_id'))!=rid or s.get('source')!='KRX_OPEN_API':raise ValueError('BAD_PRIOR_BATCH_MANIFEST')
+                          if str(s.get('github_run_id'))!=rid or s.get('source') not in BATCH_SOURCES:raise ValueError('BAD_PRIOR_BATCH_MANIFEST')
                           root=root/'sessions'/target
                           if not (root/'status.json').is_file():continue
                           s=json.loads((root/'status.json').read_text(encoding='utf-8-sig'))
                       elif run.get('conclusion')!='success':continue
                       if s.get('market_date')!=target or s.get('state') not in ('VERIFIED_OFFICIAL_MARKET_SNAPSHOT','VERIFIED_HISTORICAL_SNAPSHOT'):continue
-                      if str(s.get('github_run_id'))!=rid or s.get('target_market_date')!=target or s.get('source')!='KRX_OPEN_API' or s.get('investment_decisions_authorized') is not False or s.get('final_buy_signals')!=0:
+                      if str(s.get('github_run_id'))!=rid or s.get('target_market_date')!=target or s.get('source') not in OFFICIAL_SOURCES or s.get('investment_decisions_authorized') is not False or s.get('final_buy_signals')!=0:
                           raise ValueError('PRIOR_ARTIFACT_STATUS_INVALID')
                       hashes=s.get('response_sha256',{})
                       if any(not re.fullmatch('[0-9a-f]{64}',str(hashes.get(m,''))) for m in ('KOSPI','KOSDAQ')):raise ValueError('PRIOR_ARTIFACT_HASH_INVALID')
-                      path=root/'official_daily_market.csv';rows,counts=canonical_rows(path,target,hashes)
+                      path=root/'official_daily_market.csv';rows,counts=canonical_rows(path,target,hashes,s['source'])
+                      if s['source']==PUBLIC_SOURCE:public_manifest(s,target,len(rows),path)
                       if counts!=s.get('market_counts') or len(rows)!=s.get('records_fetched') or (target>old_date and len(rows)<old_rows*.8):raise ValueError('PRIOR_ARTIFACT_COUNT_MISMATCH')
                       if target==old_date and rows!=canonical_rows(pathlib.Path('data/latest.csv'),target)[0]:raise ValueError('PRIOR_ARTIFACT_LATEST_CONFLICT')
                       shutil.copyfile(path,OUT/'official_daily_market.csv')
+                      report['source']=s['source']
+                      if s['source']==PUBLIC_SOURCE:
+                          for field in ('page_hashes','portal_page_size','portal_total_rows_reported','portal_kospi_kosdaq_rows','excluded_konex_rows','listed_share_arithmetic_matches','source_csv_sha256','public_data_available_date'):
+                              report[field]=s[field]
                       report.update(state='VERIFIED_HISTORICAL_SNAPSHOT' if target<old_date else 'VERIFIED_OFFICIAL_MARKET_SNAPSHOT',market_date=target,market_counts=counts,records_fetched=len(rows),response_sha256=hashes,source_endpoints=s.get('source_endpoints',[]),verified_at_kst=s.get('verified_at_kst'),reused_verified_artifact=True,reused_from_run_id=rid,original_source_run_id=s.get('original_source_run_id',rid),original_source_commit_sha=s.get('original_source_commit_sha',s.get('source_commit_sha')),original_verified_at_kst=s.get('original_verified_at_kst',s.get('verified_at_kst')),previous_verified_artifact_date=target,newer_than_production=target>old_date,matching_production_date=target==old_date,ready_for_production_promotion=target>=old_date)
                       return True
               return False
@@ -225,6 +470,8 @@ jobs:
                       save();print(json.dumps(report,ensure_ascii=False));raise SystemExit(0)
                   if reuse_verified(target,old_date,old_rows):
                       save();print(json.dumps(report,ensure_ascii=False));raise SystemExit(0)
+                  if public_mode:
+                      public_capture(target,old_date,old_rows);return
                   key=os.environ.get('KRX_API_KEY','').strip()
                   if not key:
                       raise ValueError('KRX_API_KEY_MISSING')
@@ -364,7 +611,7 @@ jobs:
                   if isinstance(exc,SystemExit):raise
                   report['state']='BLOCKED_VALIDATION_OR_SOURCE_ERROR'
                   report['error_type']=type(exc).__name__
-                  report['reason']=str(exc)[:160]
+                  report['reason']=(str(exc) if isinstance(exc,Hold) and re.fullmatch('[A-Z0-9_]+',str(exc)) else 'PUBLIC_DATA_INPUT_OR_RESPONSE_INVALID') if public_mode else str(exc)[:160]
                   save();print(json.dumps(report,ensure_ascii=False))
                   raise SystemExit(1)
 
@@ -372,6 +619,14 @@ jobs:
 
           def run():
               global OUT, report
+              if os.getenv('SOURCE_MODE')=='self-test':
+                  public_self_test();report.update(state='SKIPPED_OFFLINE_SELF_TEST',offline_test_passed=True)
+                  save();return
+              if public_mode and not calendar.is_session(now.date().isoformat()):
+                  report.update(state='SKIPPED_KRX_CLOSED');save();return
+              if public_mode and (now.hour<13 or (os.getenv('GH_EVENT_NAME')=='schedule' and (now.hour,now.minute)>=(16,30))):
+                  report.update(state='SKIPPED_PUBLIC_DATA_NOT_YET_PUBLISHED' if now.hour<13 else 'SKIPPED_PUBLIC_DATA_WINDOW_ELAPSED')
+                  save();return
               root=OUT
               manual=os.environ.get('TARGET_DATE','').strip()
               today=now.date()
@@ -391,6 +646,16 @@ jobs:
               if target_str<old and (archive_dir/(target_str+'.csv')).exists():
                   rows,counts=canonical_rows(archive_dir/(target_str+'.csv'),target_str)
                   report.update(state='SKIPPED_ALREADY_VERIFIED_MARKET_DATE',market_date=target_str,target_market_date=target_str,market_counts=counts,records_fetched=len(rows),reason='Historical permanent archive already exists')
+                  save();return
+              if public_mode and target_str==old and permanent_snapshot_matches(old):
+                  try:
+                      financial=json.loads(pathlib.Path('data/v5_financial_m/status.json').read_text(encoding='utf-8-sig'))
+                      linked=(financial.get('market_date')==financial.get('official_market_date')==old
+                              and pathlib.Path('data/v5_integrated/last_market_date.txt').read_text().strip()==old)
+                  except (OSError,ValueError,TypeError):linked=False
+                  if not linked:
+                      collect_one();return
+                  report.update(state='SKIPPED_AFTERNOON_ALREADY_CURRENT',market_date=old,target_market_date=target_str,reason='Verified archive and latest match; no repeated API or financial refresh')
                   save();return
               if target_str<=old:
                   collect_one();return
@@ -417,6 +682,7 @@ jobs:
                           if report.get('state')!='VERIFIED_OFFICIAL_MARKET_SNAPSHOT' or report.get('market_date')!=day:raise ValueError('BATCH_CHILD_NOT_VERIFIED_'+day)
                       if report['records_fetched']<previous_count*.8:raise ValueError('BATCH_UNIVERSE_SHRINKAGE_'+day)
                       previous_count=report['records_fetched']
+                      if report.get('source')==PUBLIC_SOURCE:manifest['source']='OFFICIAL_MARKET_COLLECTOR'
                       manifest['verified_dates'].append(day)
                       manifest['remaining_dates']=pending[len(manifest['verified_dates']):]
                       manifest['session_results'].append({'date':day,'state':report['state'],'api_calls':report['api_calls'],'rows':previous_count})
@@ -430,12 +696,36 @@ jobs:
                   os.environ['TARGET_DATE']=manual
                   OUT=root;report=manifest;save();print(json.dumps(report,ensure_ascii=False),flush=True)
 
+          def public_self_test():
+              day='20261223'
+              row=dict(basDt=day,srtnCd='A0001A0',mrktCtg='KOSDAQ',itmsNm='TEST',clpr='100',trqu='0',mrktTotAmt='100000',lstgStCnt='1000')
+              def payload(items,total=1,page=1,size=1):
+                  return {'response':{'header':{'resultCode':'00'},'body':{'totalCount':total,'pageNo':page,'numOfRows':size,'items':{'item':items}}}}
+              def rejected(fn):
+                  try:fn()
+                  except (Hold,ValueError):return
+                  raise AssertionError('INVALID_PUBLIC_INPUT_ACCEPTED')
+              assert collect(day,lambda _:payload([row]),{})['0001A0']['close']==100
+              assert collect(day,lambda p:payload([dict(row,srtnCd='000001' if p==1 else '000002')],2,p,1),{})['000002']['cap']==100000
+              assert collect(day,lambda _:payload(row),{})['0001A0']['listed_shares']==1000
+              for bad in (payload([dict(row,basDt='20261222')]),payload([row,row],2,1,2),payload([],1),
+                          payload([row],1,2),payload([dict(row,clpr='99')]),payload([dict(row,lstgStCnt='0')]),
+                          payload([dict(row,mrktCtg='UNKNOWN')]),payload([dict(row,srtnCd='ABC')]),
+                          {'response':{'header':{'resultCode':'30'}}}):
+                  rejected(lambda bad=bad:collect(day,lambda _:bad,{}))
+              rejected(lambda:collect(day,lambda p:payload([row],2 if p==1 else 3,p,1),{}))
+              rejected(lambda:collect(day,lambda _:payload([row],9999,1,1),{}))
+              print('PUBLIC_DATA_COLLECTOR_SELF_TEST_PASS')
+
           if __name__=='__main__':
-              try:run()
+              try:
+                  if os.getenv('SOURCE_MODE')!='self-test':public_self_test()
+                  run()
               except Exception as exc:
                   if report.get('state')!='BLOCKED_MARKET_BATCH':report.update(state='BLOCKED_VALIDATION_OR_SOURCE_ERROR',reason=str(exc)[:180])
                   save();raise SystemExit(1)
           PYCODE
+          python -m py_compile /tmp/krx_v5_official_collector.py
           python /tmp/krx_v5_official_collector.py
       - name: Upload official snapshot and source evidence
         if: always()
