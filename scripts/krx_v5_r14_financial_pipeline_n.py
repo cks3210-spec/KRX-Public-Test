@@ -86,6 +86,47 @@ def qkind(market_date):
     if (d.month, d.day) >= (5, 15): return 'q1'
     return None
 
+def reporting_periods(market_date):
+    """Research basis already supported by the full pipeline: during Q1,
+    retain prior annual + last Q3. A newer known receipt is handled by the
+    independent receipt-bound review, never inferred by this legacy cache."""
+    d = dt.datetime.strptime(market_date, '%Y%m%d').date()
+    if (d.month, d.day) <= (3, 31):
+        return d.year - 2, d.year - 1, 'q3'
+    return d.year - 1, d.year, qkind(market_date)
+
+
+def snapshot_basis(cache, base, market_date, prior):
+    annual, interim, kind = reporting_periods(market_date)
+    previous = prior.get('annual_financial_report_year')
+    if type(previous) is not int or previous < 2000:
+        return annual, interim, kind, False
+    if previous > int(market_date[:4])-1:
+        raise ValueError('PRIOR_FINANCIAL_YEAR_IN_FUTURE')
+    old_kind = prior.get('ttm_period') or None
+    if old_kind not in (None, 'q1', 'half', 'q3'):
+        raise ValueError('INVALID_PRIOR_REPORTING_PERIOD')
+    if previous > annual:
+        return previous, previous+1, old_kind, True
+    if previous == annual:
+        return annual, interim, kind, False
+    def coverage(y, k):
+        n = t = 0
+        for row in base:
+            code = row['code']
+            n += valid(cache.get(f'{code}:{y}:annual'))
+            t += ttm(cache, code, y, y+1, k)[1] == 'VERIFIED_CUMULATIVE'
+        return n, t
+    old = coverage(previous, old_kind)
+    target = coverage(annual, kind)
+    # Keep the intact legacy baseline if the new fiscal cohort cannot yet
+    # replace its coverage. Do not mislabel it as the new fiscal year, change
+    # market date, or bypass the receipt-bound or investment approval gates.
+    if target[0] < old[0] or target[1] < old[1]:
+        return previous, previous+1, old_kind, True
+    return annual, interim, kind, False
+
+
 def ttm(cache, code, annual_year, asof_year, kind):
     annual = cache.get(f'{code}:{annual_year}:annual', {})
     if not valid(annual): return None, 'NO_ANNUAL'
@@ -152,6 +193,11 @@ def rebuild(cache, base, annual_year, asof_year, kind, market_date, metrics, evi
         'notes':['Disclosure receipt date is evidence only, not proof that cached financial values match that filing',
                  'Corrections and point-in-time versions require independent validation before any trading signals',
                  'Original verified financial cache is preserved; official PER/PBR still unverified']}
+    if metrics.get('retained_prior_baseline') or annual_year != int(market_date[:4])-1:
+        status.update(calendar_target_annual_year=int(market_date[:4])-1,
+                      collection_target_annual_year=metrics.get('collection_target_annual_year',annual_year),
+                      retained_prior_baseline=bool(metrics.get('retained_prior_baseline')),
+                      financial_reporting_basis='EXPLICIT_PRIOR_LEGACY_BASELINE_RESEARCH_ONLY')
     m.save_json(OUT/'status.json', status)
     print(json.dumps(status, ensure_ascii=False, indent=2))
 
@@ -229,10 +275,10 @@ def main():
     previous_date = str(prior.get('market_date',''))
     if re.fullmatch(r'\d{8}',previous_date) and market_date < previous_date:
         raise SystemExit('BLOCKED_FINANCIAL_DATE_REGRESSION: prior='+previous_date+' candidate='+market_date)
-    asof_year = int(market_date[:4])
-    annual_year = asof_year - 1
-    kind = qkind(market_date)
+    collection_annual, collection_asof, collection_kind = reporting_periods(market_date)
+    annual_year, asof_year, kind, retained = snapshot_basis(cache,base,market_date,prior)
     metrics = {'fetched':0,'failed':0,'rejected':0,'date_source':date_source,
+        'collection_target_annual_year':collection_annual,'retained_prior_baseline':retained,
         'prior_date':previous_date,'date_changed':market_date!=previous_date,
         'market_rows':market_rows,'rebuild_only':rebuild_only,
         'evidence_added':0,'evidence_ambiguous':0,'evidence_failed':0}
@@ -265,14 +311,14 @@ def main():
         if not corp:
             unmapped += 1
             continue
-        annual_key = f'{code}:{annual_year}:annual'
+        annual_key = f'{code}:{collection_annual}:annual'
         annual_ok = valid(cache.get(annual_key))
         if not annual_ok and retryable(cache.get(annual_key),now):
-            annual.append((code,corp,annual_year,'annual'))
-        if kind and annual_ok:
-            for year in (asof_year,annual_year):
-                key = f'{code}:{year}:{kind}'
-                if retryable(cache.get(key),now): quarters.append((code,corp,year,kind))
+            annual.append((code,corp,collection_annual,'annual'))
+        if collection_kind and annual_ok:
+            for year in (collection_asof,collection_annual):
+                key = f'{code}:{year}:{collection_kind}'
+                if retryable(cache.get(key),now): quarters.append((code,corp,year,collection_kind))
     selected = []
     ai = qi = 0
     while len(selected) < LIMIT and (ai < len(annual) or qi < len(quarters)):
@@ -336,6 +382,8 @@ def main():
         checked += 1
         time.sleep(.13)
     m.save_json(EVIDENCE_FILE,evidence)
+    annual_year,asof_year,kind,retained=snapshot_basis(cache,base,market_date,prior)
+    metrics['retained_prior_baseline']=retained
     rebuild(cache,base,annual_year,asof_year,kind,market_date,metrics,evidence)
 
 if __name__ == '__main__':
