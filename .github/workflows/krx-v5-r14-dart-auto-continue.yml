@@ -322,13 +322,29 @@ jobs:
               latest=candidate_latest(state,c['code'],c['corp_code'],day)
               return all(latest.get(k,{}).get('state')=='ARCHIVED' for k in needed_periods(day))
           
+          def pending_prior_annual(state,queue,day):
+              b=state.get('annual_backfill',{})
+              year=b.get('year')
+              if type(year) is not int or year>=int(day[:4])-1 or b.get('state') not in ('COLLECTING','COMPLETE'):
+                  return {}
+              scope=b.get('scope',{})
+              withdrawn=set(b.get('withdrawal_review_codes',[]))
+              result={}
+              for c in queue:
+                  if scope.get(c['code'])!=c['corp_code'] or c['code'] in withdrawn:continue
+                  e=candidate_latest(state,c['code'],c['corp_code'],day).get((year,'annual'),{})
+                  if e.get('state')=='PENDING':result[c['code']]=e['receipt']
+              return result
+
           def candidate_priority(state,queue,day):
               priority={}
+              prior=pending_prior_annual(state,queue,day)
               for rank,c in enumerate(queue):
                   latest=candidate_latest(state,c['code'],c['corp_code'],day)
                   for k in needed_periods(day):
                       e=latest.get(k)
                       if e:priority[e['receipt']]=rank
+                  if c['code'] in prior:priority[prior[c['code']]]=rank-len(queue)
               return priority
           
           def discover_candidates(api,state,queue,day,codes,mapping):
@@ -339,7 +355,7 @@ jobs:
               bulk=active_interim_backfill(state,day)
               annual_bulk=state.get('annual_backfill',{})
               annual_same_year=annual_bulk.get('year')==int(day[:4])-1
-              annual_owned=annual_bulk.get('scope',{}) if annual_same_year and annual_bulk.get('state')=='COLLECTING' else {}
+              annual_owned=annual_bulk.get('scope',{}) if annual_bulk.get('state')=='COLLECTING' else {}
               annual_withdrawn=set(annual_bulk.get('withdrawal_review_codes',[])) if annual_same_year and annual_bulk.get('state')=='COMPLETE' else set()
               def key_for(c):return c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
               # Rotate through the complete scope instead of repeatedly querying early codes.
@@ -382,22 +398,37 @@ jobs:
               # It may NEVER merge into the receipt inventory before both historical and daily coverage are complete.
               # Stage only metadata, never infer financial values or archive hashes from a bulk list.
               if not queue:return 0
-              year=int(day[:4])-1
+              target_year=int(day[:4])-1
+              year=target_year
               b=state.get('annual_backfill')
-              if b is None or b.get('year')!=year:
-                  if b is not None and b.get('state')!='COMPLETE':
-                      print('R14_ANNUAL_BACKFILL_PREVIOUS_YEAR_UNFINISHED');return 0
+              if b is not None:
+                  if not isinstance(b,dict):raise ValueError('INVALID_ANNUAL_BACKFILL_CHECKPOINT')
+                  year=b.get('year')
+                  if type(year) is not int or not 2000<=year<=target_year or b.get('schema')!=1 or b.get('state') not in ('COLLECTING','COMPLETE') or not valid_filing_day(b.get('cutoff')) or not valid_filing_day(b.get('scanned_through')) or not valid_filing_day(b.get('start')) or b['start']!=f'{year}1231' or not ymd(date(b['start'])-dt.timedelta(days=1))<=b['scanned_through']<=b['cutoff']<=day or not isinstance(b.get('events'),dict) or not isinstance(b.get('scope'),dict):
+                      raise ValueError('INVALID_ANNUAL_BACKFILL_CHECKPOINT')
+                  if b['state']=='COMPLETE':
+                      if b['scanned_through']!=b['cutoff'] or b['events']:raise ValueError('INVALID_ANNUAL_BACKFILL_COMPLETE')
+                      if year==target_year:return 0
+                      # Complete the known prior-year pending receipt queue first. The daily
+                      # scan still captures new-year filings. RETRY/MISMATCH remain held, not
+                      # permanent blockers of the next historical metadata batch.
+                      pending=pending_prior_annual(state,queue,day)
+                      if pending:
+                          print('R14_ANNUAL_PRIOR_YEAR_PENDING_ARCHIVES',year,len(pending));return 0
+                      history=state.setdefault('annual_backfill_history',{})
+                      if not isinstance(history,dict) or str(year) in history and history[str(year)]!=b:
+                          raise ValueError('ANNUAL_BACKFILL_HISTORY_CONFLICT')
+                      history[str(year)]=b
+                      b=None;year=target_year
+                  elif year<target_year:
+                      print('R14_ANNUAL_BACKFILL_RESUME_PRIOR_YEAR',year,'calendar_target',target_year)
+              if b is None:
                   start=f'{year}1231'
                   b={'schema':1,'year':year,'state':'COLLECTING','start':start,'cutoff':day,
                      'scanned_through':ymd(date(start)-dt.timedelta(days=1)), 'window_days':28,
                      'events':{},'scope_codes_at_start':len(queue),'last_issue':'',
                      'scope':{c['code']:c['corp_code'] for c in queue}}
                   state['annual_backfill']=b
-              if b.get('schema')!=1 or b.get('state') not in ('COLLECTING','COMPLETE') or not valid_filing_day(b.get('cutoff')) or not valid_filing_day(b.get('scanned_through')) or not valid_filing_day(b.get('start')) or b['start']!=f'{year}1231' or not ymd(date(b['start'])-dt.timedelta(days=1))<=b['scanned_through']<=b['cutoff']<=day or not isinstance(b.get('events'),dict) or not isinstance(b.get('scope'),dict):
-                  raise ValueError('INVALID_ANNUAL_BACKFILL_CHECKPOINT')
-              if b['state']=='COMPLETE':
-                  if b['scanned_through']!=b['cutoff'] or b['events']:raise ValueError('INVALID_ANNUAL_BACKFILL_COMPLETE')
-                  return 0
               if type(b.get('window_days')) is not int or not 1<=b['window_days']<=28:raise ValueError('INVALID_ANNUAL_BACKFILL_WINDOW')
               ceiling=MAX_CALLS-12 # Preserve budget for the existing exact-receipt financial retrieval.
               cutoff=date(b['cutoff'])
@@ -708,7 +739,7 @@ jobs:
                   and valid_filing_day(b.get('scanned_through')) and valid_filing_day(b.get('cutoff'))
                   and b['scanned_through']<=b['cutoff']<=day
                   and isinstance(b.get('events'),dict) and isinstance(b.get('scope'),dict)
-                  for b in candidates) and (annual.get('state')!='COLLECTING' or annual.get('year')==int(day[:4])-1)
+                  for b in candidates) and (annual.get('state')!='COLLECTING' or (type(annual.get('year')) is int and 2000<=annual['year']<=int(day[:4])-1 and annual.get('start')==f"{annual['year']}1231"))
           
           
           def main():
@@ -1013,8 +1044,10 @@ jobs:
                   meta={'receipt':e['receipt'],'corp_code':corp,'year':year,'period':period,'filing_date':e['filing_date'],'available_not_before':event_rank(e)[0]}
                   if code not in codes or mapping.get(code)!=corp:
                       decisions[key]={**meta,'result':'HOLD_MARKET_OR_MAPPING'};continue
-                  backfill=state.get('annual_backfill',{})
-                  if backfill.get('state')=='COMPLETE' and year==backfill.get('year') and period=='annual' and code in backfill.get('withdrawal_review_codes',[]):
+                  history=state.get('annual_backfill_history',{})
+                  if not isinstance(history,dict):raise ValueError('INVALID_ANNUAL_BACKFILL_HISTORY')
+                  annual_batches=[state.get('annual_backfill',{}),*history.values()]
+                  if period=='annual' and any(b.get('state')=='COMPLETE' and year==b.get('year') and code in b.get('withdrawal_review_codes',[]) for b in annual_batches):
                       decisions[key]={**meta,'result':'HOLD_ANNUAL_WITHDRAWAL_REVIEW'};continue
                   if period!='annual' and any(b.get('state')=='COMPLETE' and b.get('period')==period and year in (b.get('year'),b.get('year',0)-1) and code in b.get('withdrawal_review_codes',[]) for b in state.get('interim_backfills',{}).values()):
                       decisions[key]={**meta,'result':'HOLD_INTERIM_WITHDRAWAL_REVIEW'};continue
