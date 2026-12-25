@@ -3,7 +3,7 @@ name: KRX v5 R14 OpenDART Auto Continue
   workflow_dispatch:
     inputs:
       mode:
-        description: 'inventory = read-only; refresh = new filing archive; rebuild_saved = saved receipts only (zero API); repair_annual = manual gap repair; collect = legacy manual collection'
+        description: 'inventory = read-only; refresh = new filing archive or one same-date bulk checkpoint resume; rebuild_saved = saved receipts only (zero API); repair_annual = manual gap repair; collect = legacy manual collection'
         type: choice
         required: true
         default: inventory
@@ -337,11 +337,20 @@ jobs:
               if not isinstance(attempts,dict):raise ValueError('INVALID_CANDIDATE_SCAN_STATE')
               queried=0;new=0
               bulk=active_interim_backfill(state,day)
+              annual_bulk=state.get('annual_backfill',{})
+              annual_same_year=annual_bulk.get('year')==int(day[:4])-1
+              annual_owned=annual_bulk.get('scope',{}) if annual_same_year and annual_bulk.get('state')=='COLLECTING' else {}
+              annual_withdrawn=set(annual_bulk.get('withdrawal_review_codes',[])) if annual_same_year and annual_bulk.get('state')=='COMPLETE' else set()
               def key_for(c):return c['code']+':'+c['corp_code']+':'+str(sorted(needed_periods(day)))
               # Rotate through the complete scope instead of repeatedly querying early codes.
               ordered=sorted(queue,key=lambda c:(attempts.get(key_for(c),{}).get('checked_market_date',''),-sum(k in candidate_latest(state,c['code'],c['corp_code'],day) for k in needed_periods(day)),c['code']))
               for c in ordered:
                   if queried>=6 or api.calls>=MAX_CALLS-13:break
+                  # A validated bulk window owns this company's historical receipt search
+                  # until it merges. Do not duplicate it with an all-period company query.
+                  # Companies outside the frozen scope retain the existing fallback.
+                  if annual_owned.get(c['code'])==c['corp_code']:continue
+                  if c['code'] in annual_withdrawn:continue
                   if bulk.get('state')=='COLLECTING' and bulk.get('scope',{}).get(c['code'])==c['corp_code']:continue
                   if c['code'] in bulk.get('withdrawal_review_codes',[]):continue
                   latest=candidate_latest(state,c['code'],c['corp_code'],day)
@@ -684,6 +693,24 @@ jobs:
               if status.get('market_date')!=day or status.get('official_market_date')!=day or status.get('official_market_source_rows')!=rows or status.get('cache_records')!=len(cache) or expected_cache_records!=len(cache):raise ValueError('PROMOTION_FINANCIAL_SNAPSHOT_MISMATCH')
               if status.get('investment_decisions_authorized') is not False or status.get('final_buy_signals')!=0:raise ValueError('PROMOTION_FINANCIAL_AUTHORIZATION_INVALID')
           
+          def manual_backfill_resume_allowed(state,day,event,mode):
+              # No change to scheduled/upstream operation or the normal same-date guard.
+              # Explicit manual refresh may continue ONE persisted, error-free bulk
+              # checkpoint on this market date; never repeat a completed or failed run.
+              if event!='workflow_dispatch' or mode!='refresh':return False
+              if state.get('last_attempt_market_date')!=day or state.get('scanned_through')!=day or state.get('last_error')!='':return False
+              if state.get('manual_backfill_resume_market_date')==day:return False
+              annual=state.get('annual_backfill',{})
+              interim=active_interim_backfill(state,day)
+              candidates=[b for b in (annual,interim) if b.get('state')=='COLLECTING']
+              return bool(candidates) and all(
+                  b.get('last_issue','') in ('','LIST_BUDGET_EXHAUSTED','WAIT_DAILY_INVENTORY_BEFORE_MERGE')
+                  and valid_filing_day(b.get('scanned_through')) and valid_filing_day(b.get('cutoff'))
+                  and b['scanned_through']<=b['cutoff']<=day
+                  and isinstance(b.get('events'),dict) and isinstance(b.get('scope'),dict)
+                  for b in candidates) and (annual.get('state')!='COLLECTING' or annual.get('year')==int(day[:4])-1)
+          
+          
           def main():
               OUT.mkdir(parents=True,exist_ok=True)
               report={'state':'RUNNING','api_calls':0,'investment_decisions_authorized':False,'financial_disclosure_asof_verified':False,'final_buy_signals':0,'canonical_cache_modified':False}
@@ -711,8 +738,12 @@ jobs:
                   if financial.get('market_date')!=day or financial.get('official_market_date')!=day or financial.get('cache_records')!=len(cache):
                       raise ValueError('REBUILD_FINANCIAL_SNAPSHOT_NOT_SYNCHRONIZED')
                   report.update(state='SKIPPED_ALREADY_PROCESSED_MARKET_DATE',rebuild_saved_only=True,checkpoint_persisted=True,filing_inventory_complete=state.get('scanned_through')==day and not state.get('last_error'),filing_refresh_error=bool(state.get('last_error')));log();return
-              if state.get('last_attempt_market_date')==day:
-                  report['state']='SKIPPED_ALREADY_PROCESSED_MARKET_DATE';log();return
+              manual_resume=manual_backfill_resume_allowed(state,day,os.getenv('GITHUB_EVENT_NAME'),os.getenv('R14_REFRESH_MODE'))
+              if state.get('last_attempt_market_date')==day and not manual_resume:
+                  if os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch' and os.getenv('R14_REFRESH_MODE')=='refresh':
+                      report['state']='SKIPPED_MANUAL_BACKFILL_NOT_ELIGIBLE'
+                  else:report['state']='SKIPPED_ALREADY_PROCESSED_MARKET_DATE'
+                  log();return
               cutoff=date(day)
               if state.get('scanned_through') and date(state['scanned_through'])>cutoff: raise ValueError('FILING_CURSOR_AHEAD_OF_MARKET')
               if not m.KEY: raise ValueError('MISSING_DART_API_KEY')
@@ -789,9 +820,14 @@ jobs:
               state['updated_utc']=now().isoformat();state['last_error']=error
               state['last_phase_errors']=phase_errors
               state['last_api_attempts']={'calls':api.calls,'transport_retries':getattr(api,'transport_retries',0),'transport_failures':getattr(api,'transport_failures',0)}
+              if manual_resume:
+                  state['manual_backfill_resume_market_date']=day
+                  state['manual_backfill_resume_api_calls']=api.calls
               dump(STATE,state)
               if before!={str(p):sha(p) for p in protected}: raise ValueError('CANONICAL_FINANCIAL_DATA_CHANGED')
               report.update(candidate_leads=len(queue),candidate_list_queries=candidate_queries,candidate_new_receipts=candidate_new,candidate_archive_ready=sum(candidate_ready(state,c,day) for c in queue),candidate_grade_authorized=False,candidate_priority_basis='FULL_COMMON_STOCK_SCOPE_RECEIPT_RETRIEVAL_ONLY',candidate_missing_evidence_policy='HOLD',state='FILING_REFRESH_CHECKPOINT' if not error else 'FILING_REFRESH_BLOCKED_CHECKPOINT',api_calls=api.calls,new_receipts=new,archived_receipts=archived,planned_scan_start=ymd(start) if start else None,planned_scan_end=ymd(end) if end else None,scanned_through=state['scanned_through'],receipt_states=dict(Counter(e['state'] for e in state['receipts'].values())),receipt_date_difference_rows=sum(bool(e.get('date_difference_review')) for e in state['receipts'].values()),candidate_list_errors=sum(a.get('complete') is False for a in state.get('candidate_list_attempts',{}).values()),error=error,bootstrap_days=BOOTSTRAP_DAYS)
+              if manual_resume:
+                  report.update(state='MANUAL_BACKFILL_CHECKPOINT_ONLY',manual_backfill_resume=True,canonical_cache_modified=False,downstream_rebuild_deferred=True)
               report['annual_backfill']=annual_backfill_summary(state)
               report['interim_backfill']=interim_backfill_summary(state,day)
               report['stop_reason']=stop_reason
