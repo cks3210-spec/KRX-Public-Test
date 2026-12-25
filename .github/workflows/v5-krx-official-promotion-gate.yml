@@ -119,18 +119,57 @@ jobs:
               if not staged:return False
               git('commit','-m',message);git('push','origin','HEAD:main');return True
 
+          def public_manifest(s, day, n, path):
+              def need(ok, reason):
+                  if not ok:raise ValueError(reason)
+              need(s.get('source')=='FSC_PUBLIC_DATA_PORTAL_KRX','PUBLIC_SOURCE_MISMATCH')
+              need(s.get('source_endpoints')==['https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3'],'PUBLIC_ENDPOINT_MISMATCH')
+              pages=s.get('page_hashes'); size=s.get('portal_page_size'); total=s.get('portal_total_rows_reported'); excluded=s.get('excluded_konex_rows')
+              need(type(size) is int and 1<=size<=1000 and type(total) is int and 0<total<=8000 and type(excluded) is int and excluded>=0,'PUBLIC_PAGINATION_METADATA')
+              need(isinstance(pages,list) and 1<=len(pages)<=8 and len(pages)==(total+size-1)//size,'PUBLIC_PAGE_COUNT')
+              for i,p in enumerate(pages,1):
+                  need(isinstance(p,dict) and p.get('page')==i and p.get('rows')==min(size,total-(i-1)*size) and isinstance(p.get('sha256'),str) and bool(re.fullmatch('[0-9a-f]{64}',p['sha256'])),'PUBLIC_PAGE_HASH_OR_COUNT')
+              need(n+excluded==total and s.get('portal_kospi_kosdaq_rows')==s.get('listed_share_arithmetic_matches')==n,'PUBLIC_TOTAL_OR_ARITHMETIC_MISMATCH')
+              h=hashlib.sha256(json.dumps(pages,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+              need(s.get('response_sha256')=={'KOSPI':h,'KOSDAQ':h},'PUBLIC_PAGE_MANIFEST_HASH_MISMATCH')
+              need(s.get('source_csv_sha256')==hashlib.sha256(path.read_bytes()).hexdigest(),'PUBLIC_CSV_HASH_MISMATCH')
+              with path.open(encoding='utf-8-sig',newline='') as f:
+                  rd=csv.DictReader(f)
+                  need('public_listed_shares' in (rd.fieldnames or []),'PUBLIC_LISTED_SHARES_COLUMN')
+                  observed=set()
+                  for r in rd:
+                      vals=[r.get(k,'') for k in ('TDD_CLSPRC','MKTCAP','public_listed_shares')]
+                      need(all(isinstance(v,str) and re.fullmatch('[0-9]+',v) for v in vals),'PUBLIC_LISTED_SHARE_INVALID')
+                      close,cap,shares=map(int,vals)
+                      need(close>0 and shares>0 and close*shares==cap and r['ISU_CD'] not in observed,'PUBLIC_LISTED_SHARE_ARITHMETIC_OR_CODE')
+                      observed.add(r['ISU_CD'])
+                  need(len(observed)==n,'PUBLIC_ROW_COUNT_MISMATCH')
+              verified=dt.datetime.fromisoformat(s.get('original_verified_at_kst') or s['verified_at_kst'])
+              need(verified.tzinfo is not None,'PUBLIC_TIMESTAMP_NO_TIMEZONE')
+              verified=verified.astimezone(ZoneInfo('Asia/Seoul'))
+              iso=dt.datetime.strptime(day,'%Y%m%d').date().isoformat()
+              cal=CAL
+              eligible=cal.next_session(iso).date()
+              need(verified.date()>eligible or (verified.date()==eligible and verified.hour>=13),'PUBLIC_BEFORE_PUBLICATION')
+              need(s.get('public_data_available_date')==eligible.strftime('%Y%m%d'),'PUBLIC_AVAILABILITY_DATE_MISMATCH')
+              return h
+
           def validate_artifact(root, run_id=None):
               s=loadj(root/'status.json');day=s.get('market_date','')
-              need(s.get('state')=='VERIFIED_OFFICIAL_MARKET_SNAPSHOT' and s.get('source')=='KRX_OPEN_API','UNVERIFIED_ARTIFACT')
+              need(s.get('state')=='VERIFIED_OFFICIAL_MARKET_SNAPSHOT' and s.get('source') in ('KRX_OPEN_API','FSC_PUBLIC_DATA_PORTAL_KRX'),'UNVERIFIED_ARTIFACT')
               need(s.get('investment_decisions_authorized') is False and s.get('final_buy_signals')==0,'BAD_INVESTMENT_GATE')
               need(str(s.get('github_run_id'))==(run_id or root.name),'SOURCE_RUN_ID_MISMATCH')
               need(s.get('target_market_date')==day and CAL.is_session(session(day)),'INVALID_ARTIFACT_DATE')
               need(day<now.strftime('%Y%m%d') and (now.hour,now.minute)>=(8,30),'UNPUBLISHED_SESSION_OR_EARLY_RUN')
-              raw=read(root/'official_daily_market.csv',COLS+['source','source_sha256']);rows=canonical(raw);c=complete(rows,day)
+              path=root/'official_daily_market.csv'
+              raw=read(path,COLS+['source','source_sha256']);rows=canonical(raw);c=complete(rows,day)
+              if s['source']=='FSC_PUBLIC_DATA_PORTAL_KRX':
+                  public_manifest(s,day,len(rows),path)
+                  need(len({r['ISU_CD'] for r in raw})==len(raw),'PUBLIC_DUPLICATE_CODE')
               need(dict(c)==s.get('market_counts') and len(rows)==s.get('records_fetched'),'SOURCE_COUNT_MISMATCH')
               for m in markets:
                   h=s.get('response_sha256',{}).get(m,'');need(re.fullmatch('[0-9a-f]{64}',h or ''),'MISSING_RESPONSE_HASH')
-                  need(all(r['source']=='KRX_OPEN_API' and r['source_sha256']==h for r in raw if r['MARKET']==m),'SOURCE_HASH_MISMATCH')
+                  need(all(r['source']==s['source'] and r['source_sha256']==h for r in raw if r['MARKET']==m),'SOURCE_HASH_MISMATCH')
               return day,rows,s
 
           def build_original_technical(history, day):
@@ -193,10 +232,19 @@ jobs:
               latest=build_original_technical(history,day)
               return {name:frame.to_csv(index=False,lineterminator='\n').encode('utf-8-sig') for name,frame in latest.items()},baseline,len(latest['daily_indicators.csv'])
 
+          def check_archive_receipt(p):
+              evidence=p.with_suffix('.source.json')
+              if evidence.exists():
+                  s=loadj(evidence)
+                  need(s.get('source')=='FSC_PUBLIC_DATA_PORTAL_KRX' and s.get('market_date')==p.stem and s.get('archive_sha256')==digest(p),'PUBLIC_ARCHIVE_RECEIPT_CONFLICT')
+              return evidence if evidence.exists() else None
+
           def market_phase():
               latest=D/'latest.csv';history=D/'daily_70d.csv.gz';summary=D/'summary.json';price=P/'daily_prices.csv';marker=P/'last_market_date.txt'
               current=canonical(read(latest,COLS));dates={k[0] for k in current};need(len(dates)==1,'MIXED_LATEST_DATES');old=dates.pop();oldc=complete(current,old)
-              oldsum=loadj(summary);need(oldsum.get('latest_trading_date')==old and oldsum.get('kospi_rows_latest')==oldc['KOSPI'] and oldsum.get('kosdaq_rows_latest')==oldc['KOSDAQ'],'SUMMARY_MISMATCH')
+              oldsum=loadj(summary)
+              if oldsum.get('market_source')=='FSC_PUBLIC_DATA_PORTAL_KRX':need(check_archive_receipt(A/(old+'.csv')) is not None,'PUBLIC_ARCHIVE_RECEIPT_MISSING')
+              need(oldsum.get('latest_trading_date')==old and oldsum.get('kospi_rows_latest')==oldc['KOSPI'] and oldsum.get('kosdaq_rows_latest')==oldc['KOSDAQ'],'SUMMARY_MISMATCH')
               hist=canonical(read(history,COLS,True));sessions=sorted({k[0] for k in hist})
               need(len(sessions)==70 and sessions[-1]==old and {k:r for k,r in hist.items() if k[0]==old}==current,'ROLLING_HISTORY_BASELINE_MISMATCH')
               need(oldsum.get('sessions_stored')==70 and oldsum.get('total_rows_stored')==len(hist),'HISTORY_SUMMARY_MISMATCH')
@@ -207,11 +255,11 @@ jobs:
                   if not root.is_dir():continue
                   try:
                       s=loadj(root/'status.json')
-                      if s.get('state') in ('SKIPPED_BEFORE_0830_KST','SKIPPED_KRX_CLOSED','SKIPPED_ALREADY_VERIFIED_MARKET_DATE'):
+                      if s.get('state') in ('SKIPPED_BEFORE_0830_KST','SKIPPED_KRX_CLOSED','SKIPPED_ALREADY_VERIFIED_MARKET_DATE','SKIPPED_AFTERNOON_ALREADY_CURRENT','SKIPPED_PUBLIC_DATA_NOT_YET_PUBLISHED','SKIPPED_PUBLIC_DATA_WINDOW_ELAPSED','SKIPPED_OFFLINE_SELF_TEST'):
                           if source==root.name:skip=s
                           continue
                       if s.get('state')=='VERIFIED_OFFICIAL_MARKET_BATCH':
-                          need(str(s.get('github_run_id'))==root.name and s.get('source')=='KRX_OPEN_API' and s.get('investment_decisions_authorized') is False and s.get('final_buy_signals')==0,'INVALID_BATCH_MANIFEST')
+                          need(str(s.get('github_run_id'))==root.name and s.get('source') in ('KRX_OPEN_API','OFFICIAL_MARKET_COLLECTOR') and s.get('investment_decisions_authorized') is False and s.get('final_buy_signals')==0,'INVALID_BATCH_MANIFEST')
                           days=s.get('batch_dates',[])
                           need(isinstance(days,list) and 1<=len(days)<=5 and days==sorted(set(days)),'INVALID_BATCH_DATES')
                           need(days==[x.strftime('%Y%m%d') for x in CAL.sessions_in_range(session(days[0]),session(days[-1]))],'BATCH_DATE_GAP')
@@ -221,7 +269,7 @@ jobs:
                               child=root/'sessions'/d; cs=loadj(child/'status.json')
                               if cs.get('state')=='VERIFIED_PERMANENT_ARCHIVE':
                                   need(cs.get('market_date')==d and str(cs.get('github_run_id'))==root.name,'INVALID_ARCHIVE_MANIFEST')
-                                  p=A/(d+'.csv');rows=canonical(read(p,COLS));complete(rows,d)
+                                  p=A/(d+'.csv');check_archive_receipt(p);rows=canonical(read(p,COLS));complete(rows,d)
                                   need(cs.get('archive_sha256')==digest(p),'ARCHIVE_CHANGED_AFTER_COLLECTION')
                                   verified.append((d,rows,cs))
                               else:
@@ -245,6 +293,7 @@ jobs:
                   choice=None
               day=choice[0] if choice else old;rows=choice[1] if choice else current
               if choice:
+                  report['market_source']=choice[2].get('source','PERMANENT_ARCHIVE')
                   report['source_run_id']=choice[2]['github_run_id'];report['source_mode']='VERIFIED_COLLECTOR_ARTIFACT_OR_ARCHIVE'
               else:
                   ap=A/(old+'.csv');need(ap.is_file() and canonical(read(ap,COLS))==current,'CURRENT_OFFICIAL_ARCHIVE_NOT_MATCHED');report['source_mode']='EXISTING_ARCHIVE_MATCHED_LATEST_AND_HISTORY'
@@ -252,15 +301,25 @@ jobs:
               # Every intermediate session must have a verified collector artifact or permanent archive.
               advances=[x.strftime('%Y%m%d') for x in CAL.sessions_in_range(session(old),session(day)) if x.strftime('%Y%m%d')>old]
               advance_sources={}
+              advance_metadata={}
               previous=current
               for d in advances:
                   options=[x[1] for x in candidates if x[0]==d]
                   p=A/(d+'.csv')
-                  if p.exists():options.append(canonical(read(p,COLS)))
+                  if p.exists():
+                      check_archive_receipt(p);options.append(canonical(read(p,COLS)))
                   need(bool(options),'MISSING_OFFICIAL_MARKET_SESSION '+d)
                   x=options[0];complete(x,d)
                   need(all(y==x for y in options),'CONFLICTING_OFFICIAL_SOURCES '+d)
                   need(len(x)>=.8*len(previous),'MARKET_UNIVERSE_SHRINKAGE '+d)
+                  metadata=[c[2] for c in candidates if c[0]==d and c[1]==x and c[2].get('source') in ('KRX_OPEN_API','FSC_PUBLIC_DATA_PORTAL_KRX') and c[2].get('state')=='VERIFIED_OFFICIAL_MARKET_SNAPSHOT']
+                  if metadata:
+                      # Prefer independently collected KRX when two complete matching sources exist.
+                      ev=sorted(metadata,key=lambda m:(m['source']=='KRX_OPEN_API',int(m['github_run_id'])),reverse=True)[0]
+                      if ev['source']=='FSC_PUBLIC_DATA_PORTAL_KRX':
+                          c0=counts(previous); c1=counts(x)
+                          need(all(.95*c0[m]<=c1[m]<=1.05*c0[m] for m in markets),'PUBLIC_MARKET_COVERAGE_CHANGE '+d)
+                      advance_metadata[d]=ev
                   advance_sources[d]=x;previous=x
               if advances:need(advance_sources[day]==rows,'FINAL_SOURCE_CONFLICT')
               # Ledger is append-only. Do not rewrite conflicting old observations.
@@ -277,7 +336,7 @@ jobs:
               # Recover known official archives between ledger marker and target, without API.
               for p in sorted(A.glob('*.csv')):
                   if oldmarker<p.stem<=day:
-                      x=canonical(read(p,COLS));complete(x,p.stem)
+                      check_archive_receipt(p);x=canonical(read(p,COLS));complete(x,p.stem)
                       need(CAL.is_session(session(p.stem)),'ARCHIVE_NONTRADING_DAY')
                       if p.stem in sources:need(x==sources[p.stem],'PERMANENT_ARCHIVE_CONFLICT')
                       sources[p.stem]=x
@@ -295,9 +354,19 @@ jobs:
               ap=A/(day+'.csv');paths=[]
               for d,x in sorted({**advance_sources,day:rows}.items()):
                   p=A/(d+'.csv')
-                  if p.exists():need(canonical(read(p,COLS))==x,'PERMANENT_ARCHIVE_CONFLICT '+d)
+                  if p.exists():
+                      check_archive_receipt(p);need(canonical(read(p,COLS))==x,'PERMANENT_ARCHIVE_CONFLICT '+d)
                   else:
                       p.write_bytes(csvbytes([x[k] for k in sorted(x)],COLS));paths.append(p)
+                      ev=advance_metadata.get(d)
+                      if ev and ev.get('source')=='FSC_PUBLIC_DATA_PORTAL_KRX':
+                          # No raw API pages or credentials in git. Persist only immutable provenance.
+                          evidence=A/(d+'.source.json')
+                          need(not evidence.exists(),'PUBLIC_SOURCE_RECEIPT_ALREADY_EXISTS')
+                          keys=('source','source_endpoints','market_date','market_counts','records_fetched','page_hashes','portal_page_size','portal_total_rows_reported','portal_kospi_kosdaq_rows','excluded_konex_rows','listed_share_arithmetic_matches','public_data_available_date','source_csv_sha256','response_sha256','original_source_run_id','original_source_commit_sha','original_verified_at_kst')
+                          receipt={k:ev[k] for k in keys}
+                          receipt.update(archive_sha256=digest(p),promotion_source_run_id=ev['github_run_id'],promotion_run_id=report['run_id'],schema_version=1)
+                          writej(evidence,receipt);paths.append(evidence)
               if day>old:
                   newhist=dict(hist)
                   for x in advance_sources.values():newhist.update(x)
@@ -307,6 +376,11 @@ jobs:
                   c=complete(rows,day);latest.write_bytes(csvbytes([rows[k] for k in sorted(rows)],COLS))
                   history.write_bytes(gzip.compress(csvbytes([newhist[k] for k in sorted(newhist)],COLS),compresslevel=6,mtime=0))
                   oldsum.update(latest_trading_date=day,sessions_stored=70,total_rows_stored=len(newhist),kospi_rows_latest=c['KOSPI'],kosdaq_rows_latest=c['KOSDAQ'],marketcap_1000uk_screened=sum(int(r['MKTCAP'])>=100_000_000_000 for r in rows.values()),technical_indicators_asof=oldsum.get('technical_indicators_asof',old),indicator_metrics_asof=oldsum.get('indicator_metrics_asof',old),technical_indicators_status='STALE_PENDING_ORIGINAL_V4_G_REBUILD',note='Official KRX price source updated; technical indicator metrics retain their own as-of date; no investment authorization.')
+                  receipt=check_archive_receipt(ap)
+                  oldsum['market_source']='FSC_PUBLIC_DATA_PORTAL_KRX' if receipt else 'KRX_OPEN_API'
+                  oldsum['market_source_evidence']=str(receipt) if receipt else None
+                  report['market_source']=oldsum['market_source']
+                  if receipt:oldsum['note']='FSC public-data KRX market prices; exact-date verified alternative source. No investment authorization.'
                   writej(summary,oldsum);paths.extend([latest,history,summary])
               # Restore daily/v4 observation data from validated history, with an exact prior-output regression guard.
               # Never overwrite the prior observations when that guard fails; never rebuild golden-cross metrics here.
