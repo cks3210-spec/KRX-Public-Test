@@ -3,9 +3,9 @@ name: KRX v5 Full Market Research Pipeline
   workflow_dispatch:
     inputs:
       mode:
-        description: 'self-test = synthetic; audit-saved = read-only saved PER/PBR; evaluate = existing production path'
+        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = isolated bounded API test; evaluate = existing production path'
         type: choice
-        options: [self-test, audit-saved, evaluate]
+        options: [self-test, audit-saved, audit-source, evaluate]
         default: self-test
   schedule:
     - cron: '50 23 * * 0-4' # 08:50 KST, independent morning evaluation
@@ -17,11 +17,11 @@ name: KRX v5 Full Market Research Pipeline
 permissions:
   contents: read
 concurrency:
-  group: krx-v5-full-research-pipeline
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'audit-source') && 'krx-v5-isolated-financial-source-audit' || 'krx-v5-full-research-pipeline' }}
   cancel-in-progress: false
 jobs:
   research:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'audit-saved') && github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.mode == 'audit-saved' || inputs.mode == 'audit-source')) && github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     permissions:
       contents: write
       actions: write # Dispatch the existing Stage 10 briefing; no collection.
@@ -455,4 +455,209 @@ jobs:
         with:
           name: krx-v5-saved-per-pbr-audit
           path: /tmp/v5-saved-ratio-audit/summary.json
+          if-no-files-found: error
+
+  audit_source:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'audit-source' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing readers
+        run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
+      - name: Isolated focused DART and public financial data source trial
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; trap - EXIT; git diff --quiet --exit-code && test -z "$(git status --porcelain --untracked-files=all)" || exit 1; exit "$rc"' EXIT
+          python - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import re
+          import sys
+          import tempfile
+          from collections import Counter
+          from decimal import Decimal, InvalidOperation
+          from pathlib import Path
+          from urllib.parse import urlencode, unquote
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+          sys.path.insert(0,'scripts')
+          from v5_full_financial_evaluation import load_sources,evaluate,csv_rows
+          from v5_evaluation_scope import index, file_sha, require
+          from v5_full_share_evidence import (plan_scope, priority_research_codes, focus_annual_valuation_tasks,
+              CACHE_REL,load_cache,save_cache,reusable,run_collection,Client)
+          from v5_full_pipeline import run_stages,reader,reviewed_bundle,exact_dart_archive,direct_annual_eps
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+
+          def fetch_json(url,params):
+              # Fixed HTTPS destinations only; never expose query strings, credentials,
+              # returned records, or exception strings in the public Actions log.
+              allowed={'https://opendart.fss.or.kr/api/company.json',
+                       'https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2'}
+              require(url in allowed,'SOURCE_URL_NOT_ALLOWED')
+              try:
+                  with build_opener(NoRedirect()).open(Request(url+'?'+urlencode(params),headers={'User-Agent':'KRX-v5-source-audit/1'}),timeout=25) as r:
+                      b=r.read(2*1024*1024+1)
+                  if len(b)>2*1024*1024:return None,'RESPONSE_TOO_LARGE'
+                  try:
+                      d=json.loads(b)
+                      return (d,'JSON') if isinstance(d,dict) else (None,'INVALID_JSON')
+                  except (ValueError,TypeError):
+                      m=re.search(rb'<returnReasonCode>\s*([0-9]{1,3})\s*</returnReasonCode>',b)
+                      return None,('API_'+m.group(1).decode('ascii') if m else 'NON_JSON_RESPONSE')
+              except Exception as e:
+                  code=getattr(e,'code',None)
+                  return None,('HTTP_'+str(code) if type(code) is int and 100<=code<=599 else 'REQUEST_FAILED')
+
+          def numeric(x):
+              try:
+                  d=Decimal(str(x).replace(',',''))
+                  return d if d.is_finite() else None
+              except (InvalidOperation,ValueError):return None
+
+          def probe_fsc(root,scope,financial,links,quality,dart_key,public_key,fetch=fetch_json):
+              result={'state':'NOT_TESTED','dart_company_calls':0,'fsc_calls':0,'compared_fields':0,'exact_fields':0}
+              if not public_key:return {**result,'state':'PUBLIC_DATA_KEY_MISSING'}
+              if not dart_key:return {**result,'state':'DART_KEY_MISSING'}
+              if not quality:return {**result,'state':'NO_QUALITY_SAMPLE'}
+              # One deterministic, existing quality-pass company. This verifies
+              # access and same-period/currency/account definitions, not market coverage.
+              code=sorted(quality)[0];f=index(financial['rows'],'code')[code];rc=f.get('annual_receipt')
+              aa=[a for k,a in links['inputs'].items() if k.split(':')[0]==code and a.get('receipt')==rc and
+                  a.get('period')=='annual' and a.get('fs_div')=='CFS' and links['decisions'].get(k,{}).get('receipt')==rc]
+              if len(aa)!=1:return {**result,'state':'SAMPLE_RECEIPT_MISSING'}
+              a=aa[0];corp=a['corp_code'];year=a['year']
+              if not (re.fullmatch(r'\d{8}',corp) and type(year) is int):return {**result,'state':'SAMPLE_IDENTITY_INVALID'}
+              d,status=fetch('https://opendart.fss.or.kr/api/company.json',{'crtfc_key':dart_key,'corp_code':corp})
+              result['dart_company_calls']=1
+              if not d:return {**result,'state':'DART_COMPANY_'+status}
+              crno=re.sub(r'[^0-9]','',str(d.get('jurir_no','')))
+              if d.get('status')!='000' or d.get('stock_code')!=code or not re.fullmatch(r'\d{13}',crno):
+                  return {**result,'state':'DART_COMPANY_IDENTITY_UNVERIFIED'}
+              d,status=fetch('https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2',
+                  {'serviceKey':unquote(public_key),'resultType':'json','pageNo':1,'numOfRows':100,'crno':crno,'bizYear':year})
+              result['fsc_calls']=1
+              if not d:return {**result,'state':'FSC_'+status}
+              r=d.get('response',{})
+              h=r.get('header',{}) if isinstance(r,dict) else {}
+              sc=str(h.get('resultCode',''))
+              if sc not in ('00','0','0000'):
+                  return {**result,'state':'FSC_API_'+sc if re.fullmatch(r'\d{1,4}',sc) else 'FSC_API_UNVERIFIED'}
+              body=r.get('body',{});items=body.get('items',{}) if isinstance(body,dict) else {}
+              rows=items.get('item',[]) if isinstance(items,dict) else items
+              if isinstance(rows,dict):rows=[rows]
+              total=numeric(body.get('totalCount')) if isinstance(body,dict) else None
+              if not isinstance(rows,list) or total is None or total!=len(rows):
+                  return {**result,'state':'FSC_INCOMPLETE_PAGE'}
+              exact=[x for x in rows if isinstance(x,dict) and str(x.get('crno'))==crno and str(x.get('bizYear'))==str(year)
+                     and str(x.get('basDt'))==str(year)+'1231' and str(x.get('fnclDcd'))=='110' and x.get('curCd')=='KRW']
+              if len(exact)!=1:return {**result,'state':'FSC_SAME_ANNUAL_CFS_KRW_NOT_UNIQUE','returned_rows':len(rows)}
+              x=exact[0];ac=a.get('accounts',{});assets=numeric(ac.get('assets'));liab=numeric(ac.get('liabilities'))
+              # Do not confuse total equity/net income with parent-owner capital/profit.
+              pairs={'assets':(numeric(x.get('enpTastAmt')),assets),
+                     'liabilities':(numeric(x.get('enpTdbtAmt')),liab),
+                     'total_equity':(numeric(x.get('enpTcptAmt')),assets-liab if None not in (assets,liab) else None),
+                     'revenue':(numeric(x.get('enpSaleAmt')),numeric(ac.get('revenue')))}
+              matched=sum(v is not None and e is not None and v==e for v,e in pairs.values())
+              compared=sum(v is not None and e is not None for v,e in pairs.values())
+              return {**result,'state':'FSC_SAMPLE_MATCH' if matched==compared==len(pairs) else 'FSC_SAMPLE_INCOMPLETE_OR_DIFFERENT',
+                      'compared_fields':compared,'exact_fields':matched,'returned_rows':len(rows),
+                      'parent_equity_and_eps_verified':False,'marketwide_coverage_verified':False}
+
+          def grade_summary(snapshot):
+              c=Counter();sources=Counter();states=Counter()
+              for row in snapshot['rows']:
+                  dr=row['dart_verified_research'];states[dr['state']]+=1
+                  g=dr.get('verified_research_grade')
+                  if g in ('A','B'):
+                      c[g]+=1;sources[dr['valuation_selection']['ratio_source']]+=1
+              return {'source_validated_research_grades':dict(c),'ratio_sources':dict(sources),'states':dict(states)}
+
+          def run_trial(root,out,archive_key,dart_key,public_key,client_factory=Client,fetch=fetch_json,model=None):
+              root=root.resolve();out=out.resolve()
+              require(not out.is_relative_to(root),'AUDIT_OUTPUT_INSIDE_REPOSITORY')
+              scope,metrics,links,holds,hashes=load_sources(root);day=scope['market_date']
+              require(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'),'HOLD_FILING_INVENTORY')
+              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD')
+              priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links)
+              financial=evaluate(scope,metrics,links,holds)
+              quality={r['code'] for r in financial['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
+              _,tasks=plan_scope(scope,metrics,links,holds,priority)
+              active,focus=focus_annual_valuation_tasks(root,scope,financial,links,tasks,quality,hashes)
+              # Hard limit: at most 18 share calls, even if future eligible counts grow.
+              require(all(tasks[k]['kind']=='ending' for k in active),'NON_ENDING_FOCUS')
+              key_path=root/CACHE_REL;require(key_path.is_file(),'SAVED_SHARE_CACHE_MISSING')
+              original_hash=file_sha(key_path)
+              original=load_cache(key_path,archive_key);entries=dict(original)
+              model=model or reader(root)
+              audit_date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
+              require(audit_date>=day,'AUDIT_DATE_BEFORE_MARKET_DATE')
+              reviewed,review_state,_=reviewed_bundle(root,day)
+              def replay(e):
+                  return run_stages(scope,metrics,links,holds,market,model,None,reviewed,review_state,e,dict(hashes),available_date=audit_date,root=root)[0]
+              before=replay(entries)
+              counts=Counter();updates=metadata=calls=0;stop='NO_DART_KEY'
+              if dart_key:
+                  with tempfile.TemporaryDirectory(prefix='v5-focus-source-') as td:
+                      client=client_factory(dart_key,18,900,False)
+                      counts,updates,metadata=run_collection(tasks,entries,client,Path(td)/'cache.aes',archive_key,day,
+                          priority_codes=priority,quality_codes=quality,active_task_ids=active)
+                      calls=client.calls;stop=client.stop_reason(counts)
+                      require(calls<=18,'FOCUS_BUDGET_EXCEEDED')
+              after=replay(entries)
+              # FSC is a one-company source qualification trial. Do not call another
+              # DART endpoint after an API stop/error budget signal from share collection.
+              if stop=='API_STOP_SIGNAL':
+                  fsc={'state':'DART_STOP_SIGNAL','dart_company_calls':0,'fsc_calls':0}
+              else:fsc=probe_fsc(root,scope,financial,links,quality,dart_key,public_key,fetch)
+              require(all(file_sha(root/rel)==h for rel,h in hashes.items()) and file_sha(key_path)==original_hash,'SOURCE_CHANGED')
+              require(not after['investment_decisions_authorized'] and after['final_buy_signals']==0,'AUDIT_AUTHORIZATION_FORBIDDEN')
+              out.mkdir(parents=True,exist_ok=True)
+              # Keep only new/updated reusable ending proof encrypted for later authorized
+              # reuse; do not expose raw proof or mutate the production cache.
+              delta={k:entries[k] for k in active if k in entries and entries[k]!=original.get(k) and reusable(entries[k],tasks[k])}
+              if delta:save_cache(out/'focused-proof-delta.aes',delta,archive_key)
+              result={'state':'ISOLATED_SOURCE_AUDIT','market_date':day,'audit_date_kst':audit_date,'market_rows':scope['market_rows'],
+                      'quality_candidates':len(quality),'focus_states':focus,'focus_tasks':len(active),
+                      'share_api_calls':calls,'share_evidence_updates':updates,'retry_metadata_updates':metadata,
+                      'share_collection_counts':dict(counts),'share_stop':stop,'encrypted_delta_entries':len(delta),
+                      'before':grade_summary(before),'after':grade_summary(after),'fsc_sample':fsc,
+                      'total_api_calls':calls+fsc.get('dart_company_calls',0)+fsc.get('fsc_calls',0),
+                      'production_data_modified':False,'final_ab_count':0,'final_buy_signals':0,
+                      'investment_decisions_authorized':False,'source_commit':os.environ.get('GITHUB_SHA','')}
+              (out/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              return result
+
+          if __name__=='__main__':
+              try:
+                  result=run_trial(Path.cwd(),Path('/tmp/v5-source-audit'),os.environ.get('KIS_DATA_ARCHIVE_KEY',''),
+                                   os.environ.get('DART_API_KEY',''),os.environ.get('PUBLIC_DATA_API_KEY',''))
+                  print('ISOLATED_SOURCE_AUDIT_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
+              except Exception as exc:
+                  # No URL, per-company inputs or credential-bearing exception body.
+                  print('ISOLATED_SOURCE_AUDIT_BLOCKED '+type(exc).__name__,flush=True)
+                  raise SystemExit(1) from None
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krx-v5-isolated-financial-source-audit
+          path: |
+            /tmp/v5-source-audit/summary.json
+            /tmp/v5-source-audit/focused-proof-delta.aes
           if-no-files-found: error
