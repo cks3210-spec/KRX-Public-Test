@@ -3,9 +3,9 @@ name: KRX v5 Full Market Research Pipeline
   workflow_dispatch:
     inputs:
       mode:
-        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = isolated bounded API test; evaluate = existing production path'
+        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = isolated bounded API test; reuse-source = import verified proof and replay; evaluate = existing production path'
         type: choice
-        options: [self-test, audit-saved, audit-source, evaluate]
+        options: [self-test, audit-saved, audit-source, reuse-source, evaluate]
         default: self-test
   schedule:
     - cron: '50 23 * * 0-4' # 08:50 KST, independent morning evaluation
@@ -17,11 +17,11 @@ name: KRX v5 Full Market Research Pipeline
 permissions:
   contents: read
 concurrency:
-  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'audit-source') && 'krx-v5-isolated-financial-source-audit' || 'krx-v5-full-research-pipeline' }}
+  group: ${{ (github.event_name == 'workflow_dispatch' && (inputs.mode == 'audit-source' || inputs.mode == 'reuse-source')) && 'krx-v5-isolated-financial-source-audit' || 'krx-v5-full-research-pipeline' }}
   cancel-in-progress: false
 jobs:
   research:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.mode == 'audit-saved' || inputs.mode == 'audit-source')) && github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.mode == 'audit-saved' || inputs.mode == 'audit-source' || inputs.mode == 'reuse-source')) && github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     permissions:
       contents: write
       actions: write # Dispatch the existing Stage 10 briefing; no collection.
@@ -661,3 +661,180 @@ jobs:
             /tmp/v5-source-audit/summary.json
             /tmp/v5-source-audit/focused-proof-delta.aes
           if-no-files-found: error
+
+  reuse_source:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'reuse-source' }}
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing readers
+        run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
+      - name: Download successful source-audit evidence from run 52078600346
+        uses: actions/download-artifact@v4
+        with:
+          name: krx-v5-isolated-financial-source-audit
+          run-id: '52078600346'
+          github-token: ${{ github.token }}
+          repository: cks3210-spec/KRX-Public-Test
+          path: /tmp/v5-source-proof-import
+      - name: Validate receipt-bound delta and replay current saved research
+        env:
+          KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python - <<'PY'
+          """Manual import of the explicitly identified, successful source-audit artifact.
+          Only the authenticated existing evidence cache can be updated. No market or
+          performance snapshot is rewritten; no DART/FSC call or trading authorization.
+          """
+          import datetime as dt
+          import json,os,sys
+          from collections import Counter
+          from pathlib import Path
+          sys.path.insert(0,'scripts')
+          from v5_evaluation_scope import index,file_sha,require
+          from v5_full_financial_evaluation import load_sources,evaluate,csv_rows
+          from v5_full_share_evidence import (CACHE_REL,ENDING_PROOF_VERSION,priority_research_codes,plan_scope,
+              focus_annual_valuation_tasks,load_cache,save_cache,reusable)
+          from v5_full_pipeline import run_stages,reader,reviewed_bundle
+          from v5_full_ratio_evidence import period_end
+
+          SOURCE_RUN=52078600346
+          SOURCE_COMMIT='228a9d43030511e72cd286f66ea19b76dedaae21'
+          SOURCE_DAY='20261223'
+          EXACT='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+          PARTIAL='HOLD_TOTAL_OR_OTHER_CLASS_UNCONFIRMED'
+
+          def validated_entry(entry,task):
+              if not isinstance(entry,dict) or not reusable(entry,task) or task['kind']!='ending':return False
+              r=entry['result'];issued,treasury,dist=(r.get(k) for k in ('issued','treasury','ending_common_shares'))
+              return (all(type(x) is int for x in (issued,treasury,dist)) and issued>=dist>0 and treasury>=0 and issued==treasury+dist
+                      and r.get('receipt')==task['receipt'] and r.get('equity_date')==period_end(task).isoformat()
+                      and r.get('source')=='stockTotqySttus' and r.get('ending_proof_version')==ENDING_PROOF_VERSION
+                      and r.get('capital_structure_state') in (EXACT,PARTIAL)
+                      and r.get('treasury_basis') in ('REPORTED','EXACT_ISSUED_MINUS_DISTRIBUTED'))
+
+          def merge_delta(original,delta,tasks,active):
+              require(set(delta)<=set(active),'DELTA_TASK_OUTSIDE_CURRENT_QUALITY_SCOPE')
+              out=dict(original);counts=Counter()
+              for tid,new in sorted(delta.items()):
+                  task=tasks[tid];require(validated_entry(new,task),'DELTA_ENDING_EVIDENCE_INVALID')
+                  old=original.get(tid);nr=new['result']
+                  if reusable(old,task):
+                      rr=old['result'];keys=('issued','treasury','ending_common_shares','receipt','equity_date')
+                      if any(rr.get(k)!=nr.get(k) for k in keys):counts['HOLD_CONFLICT_EXISTING_NUMBERS']+=1;continue
+                      if rr.get('capital_structure_state')==EXACT or nr.get('capital_structure_state')!=EXACT:
+                          counts['PRESERVED_EXISTING_REUSABLE']+=1;continue
+                      counts['UPGRADED_EXISTING_COMMON_ONLY_PROOF']+=1
+                  else:counts['IMPORTED_NEW_REUSABLE']+=1
+                  out[tid]=new
+              return out,dict(counts)
+
+          def candidates(snapshot,market):
+              result=[]
+              for row in snapshot['rows']:
+                  r=row['dart_verified_research'];g=r.get('verified_research_grade')
+                  if g in ('A','B'):
+                      # Only the public listed-stock identity and derived research grade;
+                      # no receipt numbers, raw financials, broker inputs or price ranges.
+                      require(r['state']=='DART_SOURCE_VALIDATED_RESEARCH_AB','INVALID_RESEARCH_GRADE')
+                      result.append({'code':row['code'],'name':market[row['code']]['ISU_NM'],'grade':g,
+                                     'ratio_source':r['valuation_selection']['ratio_source'],
+                                     'sector_state':row['sector_state'],'decision_state':row['reviewed_screen']['state'],
+                                     'final_grade':None,'buy_signal':False})
+              return result
+
+          def run(root,artifact,out,key,model=None,write=False):
+              root=root.resolve();artifact=artifact.resolve();out=out.resolve()
+              require(not artifact.is_relative_to(root) and not out.is_relative_to(root),'TEMP_PATH_INSIDE_REPOSITORY')
+              s=json.loads((artifact/'summary.json').read_text(encoding='utf-8'))
+              require(s.get('state')=='ISOLATED_SOURCE_AUDIT' and s.get('source_commit')==SOURCE_COMMIT and s.get('market_date')==SOURCE_DAY
+                      and s.get('encrypted_delta_entries')==11 and s.get('share_evidence_updates')==11
+                      and s.get('production_data_modified') is False and s.get('investment_decisions_authorized') is False
+                      and s.get('final_buy_signals')==0 and s.get('after',{}).get('source_validated_research_grades')=={'B':1},'SOURCE_AUDIT_SUMMARY_MISMATCH')
+              p=artifact/'focused-proof-delta.aes';require(p.is_file(),'ARTIFACT_DELTA_MISSING')
+              delta=load_cache(p,key);require(len(delta)==11,'SOURCE_DELTA_COUNT_MISMATCH')
+              scope,metrics,links,holds,hashes=load_sources(root);day=scope['market_date']
+              require(day==SOURCE_DAY,'MARKET_SESSION_CHANGED_REVIEW_REQUIRED')
+              require(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'),'HOLD_FILING_INVENTORY')
+              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD')
+              priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links)
+              f=evaluate(scope,metrics,links,holds);quality={r['code'] for r in f['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
+              _,tasks=plan_scope(scope,metrics,links,holds,priority)
+              active,states=focus_annual_valuation_tasks(root,scope,f,links,tasks,quality,hashes)
+              path=root/CACHE_REL;require(path.is_file(),'EXISTING_CACHE_MISSING');original_sha=file_sha(path)
+              original=load_cache(path,key);merged,counts=merge_delta(original,delta,tasks,active)
+              model=model or reader(root);reviewed,review_state,_=reviewed_bundle(root,day)
+              date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
+              def replay(entries):return run_stages(scope,metrics,links,holds,market,model,None,reviewed,review_state,entries,dict(hashes),available_date=date,root=root)[0]
+              before=replay(original);after=replay(merged)
+              bc=candidates(before,mm);ac=candidates(after,mm)
+              require({(x['code'],x['grade']) for x in bc}<={(x['code'],x['grade']) for x in ac},'EXISTING_RESEARCH_GRADE_REGRESSED')
+              require(not any(x['final_grade'] for x in after['rows']) and after['final_buy_signals']==0 and not after['investment_decisions_authorized'],'FINAL_AUTHORIZATION_FORBIDDEN')
+              # This trial should reproduce the observed B candidate (there may be more
+              # independently valid candidates in a newer cache). Do not write if it doesn't.
+              require(any(x['grade'] in ('A','B') for x in ac),'AUDIT_RESEARCH_RESULT_NOT_REPRODUCED')
+              require(all(file_sha(root/rel)==h for rel,h in hashes.items()) and file_sha(path)==original_sha,'SOURCE_CHANGED')
+              changed=merged!=original
+              if write and changed:
+                  save_cache(path,merged,key);require(load_cache(path,key)==merged,'CACHE_WRITE_RECHECK_FAILED')
+              else:require(file_sha(path)==original_sha,'CACHE_CHANGED_UNEXPECTEDLY')
+              # Identify the remaining quality holds for the next focused investigation
+              # without disclosing the private archive values or actual proof task IDs.
+              quality_holds=[{'code':r['code'],'name':mm[r['code']]['ISU_NM'],'state':r['dart_verified_research']['state']} for r in after['rows'] if r['code'] in quality and r['dart_verified_research']['state']!='DART_SOURCE_VALIDATED_RESEARCH_AB']
+              final={'state':'REUSED_SOURCE_RESEARCH_ONLY','source_run':SOURCE_RUN,'market_date':day,'evaluation_available_date_kst':date,
+                     'market_rows':scope['market_rows'],'quality_candidates':len(quality),'focused_tasks':len(active),'delta_entries':len(delta),
+                     'delta_common_only_proof':sum(e['result']['capital_structure_state']==EXACT for e in delta.values()),
+                     'merge_counts':counts,'cache_write_requested':write,'cache_changed':bool(write and changed),
+                     'before_research_counts':dict(Counter(x['grade'] for x in bc)),'after_research_counts':dict(Counter(x['grade'] for x in ac)),
+                     'research_candidates':ac,'remaining_quality_holds':quality_holds,
+                     'dart_fsc_api_calls':0,'final_ab_count':0,'final_buy_signals':0,'investment_decisions_authorized':False,
+                     'market_and_performance_snapshots_changed':False,'source_review_state':review_state}
+              out.mkdir(parents=True,exist_ok=True);(out/'summary.json').write_text(json.dumps(final,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              return final
+
+          if __name__=='__main__':
+              try:
+                  result=run(Path.cwd(),Path('/tmp/v5-source-proof-import'),Path('/tmp/v5-source-reuse'),os.environ.get('KIS_DATA_ARCHIVE_KEY',''),write=True)
+                  print('SOURCE_REUSE_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
+              except Exception as exc:
+                  # Only known controlled failure reason codes, never ciphertext or raw records.
+                  reason=str(exc);safe=reason if reason.isascii() and reason and all(c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' for c in reason) and len(reason)<=80 else type(exc).__name__
+                  print('SOURCE_REUSE_BLOCKED '+safe,flush=True);raise SystemExit(1) from None
+          PY
+      - name: Persist only the validated encrypted share cache, never overwrite a concurrent update
+        run: |
+          set -euo pipefail
+          cache=data/v5_share_evidence/cache.aes
+          changed="$(git status --porcelain --untracked-files=all)"
+          if [ -z "$changed" ]; then
+            echo 'SOURCE_REUSE_CACHE_ALREADY_CURRENT; NO_COMMIT'
+            exit 0
+          fi
+          test "$changed" = " M $cache"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$cache"
+          test "$(git diff --cached --name-only)" = "$cache"
+          git commit -m 'Reuse authenticated Dec 27 focused share evidence (run 52078600346)'
+          # Standard non-forced push: if any other job advances main this fails
+          # without overwriting or rebasing data onto an unchecked revision.
+          git push origin HEAD:refs/heads/main
+          echo 'SOURCE_REUSE_CACHE_PERSISTED'
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: krx-v5-source-reuse-summary
+          path: /tmp/v5-source-reuse/summary.json
+          if-no-files-found: warn
