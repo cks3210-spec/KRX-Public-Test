@@ -25,7 +25,7 @@ case "$mode" in
     ;;
   r14-price-join) protected=(scripts/v5_full_safe_publish.sh .github/workflows/v5-r14-daily-official-price-join.yml data/summary.json data/latest.csv data/daily_70d.csv.gz "data/v5_official_market_archive/$day.csv" data/v5_integrated/last_market_date.txt data/v5_financial_m/status.json v5_reports/stage28/r14_eligible_research_candidates.json v5_reports/r14_daily_market_join) ;;
   filing) protected+=(data/v5_financial_m/status.json data/v5_financial_m/dart_financial_cache.json data/v5_financial_m/corp_map.json data/v5_financial_m/annual_financial_index_m.csv data/v5_financial_m/dart_disclosure_evidence.json) ;;
-  full) protected+=(data/daily_70d.csv.gz "data/v5_kis_valuation/sessions/$day" data/v5_share_evidence data/v5_stage7_reviewed data/v5_full_research) ;;
+  full) protected+=(data/v5_financial_m/annual_financial_index_m.csv data/daily_70d.csv.gz "data/v5_kis_valuation/sessions/$day" data/v5_share_evidence data/v5_stage7_reviewed data/v5_full_research) ;;
   shares) protected+=(data/v5_share_evidence) ;;
   legacy-stage5) protected+=(v5_reports/v5_integrated_research data/v5_kis_valuation/sessions) ;;
   kis) protected+=(data/v5_kis_valuation) ;;
