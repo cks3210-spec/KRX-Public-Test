@@ -57,6 +57,24 @@ jobs:
               interim_unreported=states.get('DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED',0)
               if set(grades)-{'A','B'} or type(n) is not int or n<0 or sum(states.values())!=n or full_interim+interim_unreported!=total or any(sum(v.values())>n for v in count_maps.values()):raise ValueError('INCONSISTENT_DART_AGGREGATE')
               return {'state':'DART_RESEARCH_GRADE_EVALUATED','verified_research_ab_count':total,'full_interim_share_evidence_ab_count':full_interim,'interim_share_unreported_ab_count':interim_unreported,'grade_counts':{'A':grades.get('A',0),'B':grades.get('B',0)},'validation_states':states,'reported_eps_states':count_maps[keys[2]],'bps_states':count_maps[keys[3]],'kis_comparison_states':count_maps[keys[4]],'investment_decisions_authorized':False}
+          def validate_final_review(s,day,ab_counts):
+              allowed={'schema','market_date','state','review_candidate_count','price_condition_count','final_buy_review_count','approved_grade_counts','review_states','warning_counts','targeted_event_api_calls','targeted_event_api_calls_today','event_cache_state','investment_authorized','order_enabled','intraday_prices_verified'}
+              if not isinstance(s,dict) or set(s)!=allowed or s.get('schema')!='FINAL_BUY_REVIEW_V1' or s.get('market_date')!=day or s.get('state') not in ('EVALUATED_REFERENCE_CLOSE_ONLY','HOLD_FINAL_REVIEW_ERROR'):raise ValueError('INVALID_FINAL_REVIEW_SCHEMA')
+              if s.get('investment_authorized') is not False or s.get('order_enabled') is not False or s.get('intraday_prices_verified') is not False:raise ValueError('UNSAFE_FINAL_REVIEW')
+              maps=[s.get(k) for k in ('approved_grade_counts','review_states','warning_counts')]
+              if any(not isinstance(m,dict) or any(not isinstance(k,str) or not re.fullmatch('[A-Z0-9_]+',k) or type(v) is not int or v<0 for k,v in m.items()) for m in maps):raise ValueError('INVALID_FINAL_REVIEW_COUNTS')
+              grade,states,warnings=maps
+              if set(grade)-{'A','B'} or any(grade.get(g,0)>ab_counts.get(g,0) for g in ('A','B')):raise ValueError('INVALID_FINAL_REVIEW_GRADE')
+              n,p,a,c,t=(s.get(k) for k in ('review_candidate_count','price_condition_count','final_buy_review_count','targeted_event_api_calls','targeted_event_api_calls_today'))
+              if not all(type(x) is int for x in (n,p,a)) or not 0<=a<=p<=n==sum(ab_counts.values()):raise ValueError('INVALID_FINAL_REVIEW_TOTAL')
+              cache=s['event_cache_state']
+              if s['state']=='HOLD_FINAL_REVIEW_ERROR':
+                  if a!=0 or p!=0 or c is not None or t is not None or cache!='HOLD_UNKNOWN' or states.get('HOLD_FINAL_REVIEW_ERROR',0)!=n:raise ValueError('INVALID_FINAL_REVIEW_ERROR')
+              elif cache=='HOLD_INVALID_CACHE':
+                  if c!=0 or t is not None or a!=0:raise ValueError('INVALID_FINAL_REVIEW_CACHE')
+              elif cache!='READY' or not all(type(x) is int for x in (c,t)) or not 0<=c<=t<=4:raise ValueError('INVALID_FINAL_REVIEW_CALLS')
+              if sum(grade.values())!=a or sum(states.values())!=n or states.get('BUY_REVIEW_APPROVED_REFERENCE_CLOSE_ONLY',0)!=a or any(v>n for v in warnings.values()):raise ValueError('FINAL_REVIEW_TOTAL_MISMATCH')
+              return s
           fixture={'market_date':'20261201','state':'FULL_SCOPE_RESEARCH_ONLY','investment_decisions_authorized':False,'final_ab_count':0,'final_buy_signals':0,'input_fingerprint':'a'*64,'source_commit':'b'*40,'run_id':'1','same_date_complete_kis':False}
           assert bridge('20261201','20261201',fixture)=='RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD'
           assert bridge('20261202','20261201',fixture).startswith('HOLD_')
@@ -78,7 +96,13 @@ jobs:
           try:dart_grade_coverage({**mixed,'stage_counts':{**mixed['stage_counts'],'dart_verified_research_states':{'DART_SOURCE_VALIDATED_RESEARCH_AB':1,'HOLD_DART_ANNUAL_RECEIPT':4}}})
           except ValueError:pass
           else:raise AssertionError('hold rows treated as research grades')
-          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 11')
+          fr={'schema':'FINAL_BUY_REVIEW_V1','market_date':'20261201','state':'EVALUATED_REFERENCE_CLOSE_ONLY','review_candidate_count':4,'price_condition_count':2,'final_buy_review_count':1,'approved_grade_counts':{'B':1},'review_states':{'BUY_REVIEW_APPROVED_REFERENCE_CLOSE_ONLY':1,'HOLD_PRICE_MODEL':2,'HOLD_TRADING_RISK_EVIDENCE':1},'warning_counts':{},'targeted_event_api_calls':1,'targeted_event_api_calls_today':1,'event_cache_state':'READY','investment_authorized':False,'order_enabled':False,'intraday_prices_verified':False}
+          assert validate_final_review(fr,'20261201',{'A':2,'B':2})['final_buy_review_count']==1
+          for patch in ({'final_buy_review_count':2},{'order_enabled':True},{'market_date':'20261202'},{'targeted_event_api_calls_today':5}):
+              try:validate_final_review({**fr,**patch},'20261201',{'A':2,'B':2})
+              except ValueError:pass
+              else:raise AssertionError('final review bridge accepted bad input')
+          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 16')
           if os.environ.get('BRIDGE_SELF_TEST')=='1':raise SystemExit(0)
           now=dt.datetime.now(ZoneInfo('Asia/Seoul')); today=now.date()
           cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
@@ -91,8 +115,22 @@ jobs:
               out.update(full_research_run_id=full['run_id'],full_research_status_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),market_rows=full['market_rows'],research_grade_counts=full['research_grade_counts'],same_date_complete_kis=full['same_date_complete_kis'],share_evidence=full['share_evidence'],blockers=full['blockers'])
               try:
                   out['dart_verified_research']=dart_grade_coverage(full)
+                  try:
+                      f=full.get('final_buy_review')
+                      if f is None:out['final_buy_review']={'state':'NOT_YET_EVALUATED','final_buy_review_count':None}
+                      else:
+                          count=out['dart_verified_research']
+                          if count['state']!='DART_RESEARCH_GRADE_EVALUATED':raise ValueError('FINAL_REVIEW_UPSTREAM_GRADE_MISSING')
+                          out['final_buy_review']=validate_final_review(f,day,count['grade_counts'])
+                          perf=full.get('final_buy_review_performance_counts',{})
+                          if not isinstance(perf,dict) or any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in perf.items()):raise ValueError('FINAL_REVIEW_PERFORMANCE_INVALID')
+                          out['final_buy_review_performance_counts']=perf
+                  except ValueError:
+                      out['final_buy_review']={'state':'HOLD_INVALID_FINAL_REVIEW_AGGREGATE','final_buy_review_count':None}
+                      out['blockers']=[*out['blockers'],'HOLD_INVALID_FINAL_REVIEW_AGGREGATE']
               except ValueError:
                   out['dart_verified_research']={'state':'HOLD_INVALID_DART_AGGREGATE','verified_research_ab_count':None}
+                  out['final_buy_review']={'state':'HOLD_INVALID_UPSTREAM_AGGREGATE','final_buy_review_count':None}
                   out['blockers']=[*out['blockers'],'HOLD_INVALID_DART_AGGREGATE']
           target=Path('data/v5_stage10/latest_status.json')
           if target.is_file():
