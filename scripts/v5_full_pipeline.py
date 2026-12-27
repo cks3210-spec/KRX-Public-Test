@@ -150,7 +150,82 @@ def direct_owner_equity(rows):
     return vals[0] if vals and len(set(vals))==1 else None
 
 
-def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes):
+def annual_basis_review(close,cap,annual,raw,share):
+    """Reconcile the *annual* EPS/BPS basis separately from interim DART BPS.
+    A KRX-like displayed calculation is a hypothesis, never a provider attestation.
+    The annual denominator is not replaced by today's issued count.
+    """
+    from decimal import Decimal as D, ROUND_HALF_UP
+    out={'state':'HOLD_ANNUAL_EVIDENCE','official_krx_ratios_verified':False,'buy_signal':False}
+    if not isinstance(annual,dict) or annual.get('period')!='annual' or annual.get('fs_div')!='CFS' or annual.get('amount_basis')!='ANNUAL' or type(annual.get('year')) is not int:return out
+    if not isinstance(share,dict) or share.get('receipt')!=annual.get('receipt') or share.get('equity_date')!=f"{annual['year']}-12-31" or share.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or share.get('state')!='ENDING_COMMON_SHARE_CANDIDATE':
+        out['state']='HOLD_ANNUAL_SHARE_PROOF';return out
+    issued,treasury,end=(share.get(k) for k in ('issued','treasury','ending_common_shares'))
+    if not (all(type(x) is int for x in (issued,treasury,end)) and issued>=end>0 and treasury>=0 and issued-treasury==end):
+        out['state']='HOLD_ANNUAL_SHARE_ARITHMETIC';return out
+    eps,_=direct_annual_eps(raw);equity=direct_owner_equity(raw);close=positive(close);cap=positive(cap)
+    if None in (positive(eps),positive(equity),close,cap) or equity!=positive(annual.get('accounts',{}).get('equity')):
+        out['state']='HOLD_ANNUAL_FINANCIAL_EVIDENCE';return out
+    current=cap/close
+    if current!=current.to_integral_value():
+        out['state']='HOLD_LISTED_CAP_ARITHMETIC';return out
+    e=eps.quantize(D('1'),rounding=ROUND_HALF_UP)
+    b=(equity/D(end)).quantize(D('1'),rounding=ROUND_HALF_UP)
+    if min(e,b)<=0:
+        out['state']='HOLD_ROUNDED_DENOMINATOR';return out
+    pe,pb=close/e,close/b
+    out.update(state='ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY',annual_receipt=annual['receipt'],
+               accounting_basis=f"{annual['year']}_ANNUAL_CFS",eps=str(e),bps=str(b),
+               per=str(pe.quantize(D('.01'),rounding=ROUND_HALF_UP)),
+               pbr=str(pb.quantize(D('.01'),rounding=ROUND_HALF_UP)),
+               annual_issued_common_shares=issued,listed_shares_from_cap_and_close=int(current),
+               listed_share_state='ISSUED_COUNT_AGREES_CORPORATE_ACTIONS_UNREVIEWED' if current==issued else 'HOLD_CORPORATE_ACTION_REVIEW',
+               ratio_source='DART_ANNUAL_DERIVED_NOT_KRX_OFFICIAL')
+    return out
+
+
+def select_annual_valuation(day,market,year,eps,bps,official_row=None,model=None):
+    """Prefer a dated, basis-reviewed KRX display when it reconciles to
+    the same annual financial evidence. No vendor request; no false review.
+    Known different/unknown basis is not a comparable official source.
+    A same-basis contradiction is NOT silently replaced by a calculated value.
+    Thresholds and ceilings respect full-precision conservative arithmetic.
+    """
+    from decimal import Decimal as D, ROUND_HALF_UP
+    close=positive(market.get('TDD_CLSPRC'));eps=positive(eps);bps=positive(bps)
+    if None in (close,eps,bps):return {'state':'HOLD_CALCULATION_INPUT'}
+    pe=close/eps;pb=close/bps
+    base={'state':'CALCULATED_ANNUAL_RATIOS','ratio_source':'DART_ANNUAL_CALCULATED',
+          'eps':str(eps),'bps':str(bps),'per':str(pe),'pbr':str(pb),
+          'screen_per':str(pe),'screen_pbr':str(pb),
+          'ceiling_eps':str(eps),'ceiling_bps':str(bps),
+          'official_comparison_state':'OFFICIAL_NOT_AVAILABLE',
+          'official_krx_ratios_verified':False}
+    if official_row is None:return base
+    if not isinstance(official_row,dict) or official_row.get('source_kind')!='KRX_OFFICIAL' or official_row.get('accounting_basis')!=f'{year}_ANNUAL_CFS':
+        return {**base,'official_comparison_state':'OFFICIAL_SOURCE_OR_PERIOD_UNVERIFIED'}
+    if official_row.get('code')!=market.get('ISU_CD') or official_row.get('market_date')!=day or not model:
+        return {**base,'official_comparison_state':'OFFICIAL_IDENTITY_OR_DATE_UNVERIFIED'}
+    try:qualified=model['qualify'](official_row,market,day)
+    except (KeyError,TypeError,ValueError,AttributeError):qualified=False
+    if not qualified:
+        return {**base,'official_comparison_state':'OFFICIAL_REVIEW_OR_ARITHMETIC_UNVERIFIED'}
+    oe,ob,op,oq=(positive(official_row.get(k)) for k in ('eps','bps','per','pbr'))
+    e=eps.quantize(D('1'),rounding=ROUND_HALF_UP);b=bps.quantize(D('1'),rounding=ROUND_HALF_UP)
+    if min(e,b)<=0 or None in (oe,ob,op,oq):return {'state':'HOLD_OFFICIAL_CALCULATION_INPUT'}
+    if (oe,ob,op,oq)!=(e,b,(close/e).quantize(D('.01'),rounding=ROUND_HALF_UP),(close/b).quantize(D('.01'),rounding=ROUND_HALF_UP)):
+        return {'state':'HOLD_OFFICIAL_SAME_BASIS_CONFLICT'}
+    # Display figures are independently labeled, but rounded values may not
+    # make a boundary grade or price ceiling more favorable than exact inputs.
+    return {**base,'state':'OFFICIAL_ANNUAL_RATIOS_RECONCILED','ratio_source':'KRX_OFFICIAL_REVIEWED_DISPLAY',
+            'eps':str(oe),'bps':str(ob),'per':str(op),'pbr':str(oq),
+            'screen_per':str(max(pe,op)),'screen_pbr':str(max(pb,oq)),
+            'ceiling_eps':str(min(eps,oe)),'ceiling_bps':str(min(bps,ob)),
+            'official_comparison_state':'REVIEWED_DISPLAY_AND_ANNUAL_CALCULATION_AGREE',
+            'official_krx_ratios_verified':False}
+
+
+def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes,official_rows=None,model=None):
     """A filing-based screening grade, distinct from trading authorization and
     an external reviewer attestation. No provider ratio is an official KRX ratio.
     Raw values exist only in the authenticated encrypted snapshot.
@@ -162,15 +237,15 @@ def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds
     for r in (financial,grade):validate_stage(scope,r)
     fi=index(financial['rows'],'code'); gr=index(grade['rows'],'code'); mr=index(market,'ISU_CD'); mt=index(metrics,'code')
     require(set(mr)==set(mt)==set(universe) and all(x['BAS_DD']==day for x in market),'DART_RESEARCH_SCOPE')
-    # Any candidate that could reach B with verified valuation points, even
-    # when the old market-cap proxy gave a lower grade.
-    priority_codes={r['code'] for r in grade['rows']
-                    if isinstance(r.get('score_parts'),dict)
-                    and sum(r['score_parts'].get(k,0) for k in ('roe','owner_equity_leverage','ttm_vs_annual'))>=40}
-    _,tasks=plan_scope(scope,metrics,links,holds,priority_codes)
+    # Resolve all eligible receipt-bound annual ending-share tasks for cached
+    # evidence only. No change to the collector's task priorities/API budget.
+    eligible_codes={c for c,row in universe.items() if row['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'}
+    _,tasks=plan_scope(scope,metrics,links,holds,eligible_codes)
     inventory=(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'))
     obs=archive.get('observations',{}) if archive and archive.get('state')=='KIS_BROKER_COLLECTION_COMPLETE' and archive.get('observation_session')==day else {}
     rows=[];eps_states=Counter();bps_states=Counter();counts=Counter();comparisons=Counter()
+    official_by=index(official_rows or [],'code')
+    valuation_sources=Counter();valuation_selection_states=Counter()
     def exact(code,rc):
         hits=[x for k,x in links['inputs'].items() if k.split(':')[0]==code and x.get('receipt')==rc and x.get('fs_div')=='CFS' and x.get('corp_code')==mt[code].get('corp_code') and links['decisions'].get(k,{}).get('receipt')==rc and not str(links['decisions'][k].get('result','')).startswith('HOLD_')]
         return hits[0] if len(hits)==1 else None
@@ -184,14 +259,24 @@ def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds
         if day[4:]<='0331':years.add(int(day[:4])-2)
         if not a or a.get('period')!='annual' or a.get('year') not in years or a.get('amount_basis')!='ANNUAL':continue
         if any(k.split(':')[0]==code and x.get('period')=='annual' and type(x.get('year')) is int and x['year']>a['year'] for k,x in links['decisions'].items()):continue
-        eps,est=direct_annual_eps(exact_dart_archive(root,a,day,source_hashes));r['eps_state']=est;eps_states[est]+=1
+        annual_raw=exact_dart_archive(root,a,day,source_hashes)
+        eps,est=direct_annual_eps(annual_raw);r['eps_state']=est;eps_states[est]+=1
         r['state']=est
         if eps is None or eps<=0:continue
         close=positive(mr[code].get('TDD_CLSPRC'));cap=positive(mr[code].get('MKTCAP'))
         if close is None or cap is None:r['state']='HOLD_OFFICIAL_CLOSE_OR_CAP';continue
         pe=close/eps
         r.update(annual_per=str(pe),annual_eps=str(eps),annual_eps_receipt=a['receipt'],per_basis=str(a['year'])+'_ANNUAL_BASIC_EPS_CFS',close_krw=str(close),class_archive_date=scope.get('class_archive_date'))
-        # BPS is the latest confirmed cumulative interim balance, not a TTM EPS.
+        # Derive both displayed ratio hypotheses from the SAME annual filing.
+        # This diagnostic can be evaluated even if interim data is missing.
+        at0,ar0=share_result(tasks,entries,code,a['receipt'],'ending')
+        r['annual_basis_review']=annual_basis_review(close,cap,a,annual_raw,ar0)
+        # Expose annual arithmetic readiness even when another period's proof
+        # is absent, using the existing aggregate-only audit count channel.
+        # This is a diagnostic count, not a second grade or official ratio.
+        bps_states['ANNUAL_DIAGNOSTIC_'+r['annual_basis_review']['state']]+=1
+        # The latest interim balance remains a separate evidence/risk gate only.
+        # Never substitute it for the annual BPS in the annual valuation screen.
         rec=f.get('ttm_receipts',[])
         r['state']='HOLD_LATEST_INTERIM_RECEIPT'
         if f.get('financial_evidence_state')!='ANNUAL_AND_TTM_LINKED_RESEARCH_ONLY' or len(rec)!=3 or rec[0]!=a['receipt']:continue
@@ -212,8 +297,31 @@ def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds
         if equity is None:bps_states[r['state']]+=1;continue
         if direct_owner_equity(cur_raw)!=equity:
             r['state']='HOLD_RAW_OWNER_EQUITY_MISMATCH';bps_states[r['state']]+=1;continue
-        bps=equity/D(end);pb=close/bps;bps_states['DART_PERIOD_END_BPS_AND_KRX_CAP_RECONCILED']+=1
-        r.update(pbr=str(pb),bps=str(bps),bps_receipt=cur['receipt'],bps_asof=er['equity_date'],share_basis='PERIOD_END_COMMON_ISSUED_MINUS_TREASURY',arithmetic_source_state='DART_BASIC_EPS_COMMON_EQUITY_SHARES_KRX_CLOSE_CAP_RECONCILED')
+        interim_bps=equity/D(end)
+        r.update(interim_bps=str(interim_bps),interim_pbr_at_krx_close=str(close/interim_bps),
+                 interim_bps_receipt=cur['receipt'],interim_bps_asof=er['equity_date'],
+                 interim_share_basis='PERIOD_END_COMMON_ISSUED_MINUS_TREASURY')
+        # Compare annual/current issued common shares and KRX capital as a
+        # conservative continuity check. It is NOT a corporate-action attestation.
+        at,ar=share_result(tasks,entries,code,a['receipt'],'ending')
+        r['state']='HOLD_ANNUAL_CURRENT_SHARE_CONTINUITY'
+        if not at or not ar or ar.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or ar.get('equity_date')!=period_end(at).isoformat():continue
+        ai,atr,ae=(ar.get(k) for k in ('issued','treasury','ending_common_shares'))
+        if not (all(type(x) is int for x in (ai,atr,ae)) and ai==issued and ai>=ae>0 and atr>=0 and ai-atr==ae):continue
+        r['annual_share_receipt']=a['receipt'];r['share_continuity_state']='ANNUAL_INTERIM_CURRENT_ISSUED_COMMON_COUNTS_AGREE'
+        # Annual share proof, same-filing owner equity and displayed arithmetic.
+        # Keep full-precision valuation thresholds; rounded values are only used
+        # to compare against a manually supplied KRX display, not to select a grade.
+        annual_review=r['annual_basis_review']
+        if annual_review['state']!='ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY':
+            r['state']=annual_review['state'];bps_states[r['state']]+=1;continue
+        annual_equity=direct_owner_equity(annual_raw)
+        bps=annual_equity/D(ae);pb=close/bps
+        bps_states['DART_ANNUAL_BPS_AND_KRX_CAP_RECONCILED']+=1
+        r.update(pbr=str(pb),bps=str(bps),bps_receipt=a['receipt'],bps_asof=ar['equity_date'],
+                 share_basis='ANNUAL_PERIOD_END_COMMON_ISSUED_MINUS_TREASURY',
+                 arithmetic_source_state='DART_SAME_ANNUAL_BASIC_EPS_COMMON_EQUITY_SHARES_KRX_CLOSE_CAP_RECONCILED',
+                 pbr_basis=str(a['year'])+'_ANNUAL_OWNER_EQUITY_COMMON_SHARES_CFS')
         # KIS is optional corroboration; its accounting period is not established.
         # A numeric mismatch does not overwrite the DART annual or book value.
         q=obs.get(code,{})
@@ -224,37 +332,39 @@ def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds
         if qdate and v and w:
             cmp='KIS_NUMERIC_CORROBORATION_ONLY' if abs(v/eps-1)<=D('.05') and abs(w/bps-1)<=D('.05') else 'KIS_BASIS_UNKNOWN_OR_NUMERIC_DIFFERENCE'
         r['kis_comparison_state']=cmp;comparisons[cmp]+=1
-        # Compare annual/current issued common shares and KRX capital as a
-        # conservative continuity check. It is NOT a corporate-action attestation.
-        at,ar=share_result(tasks,entries,code,a['receipt'],'ending')
-        r['state']='HOLD_ANNUAL_CURRENT_SHARE_CONTINUITY'
-        if not at or not ar or ar.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or ar.get('equity_date')!=period_end(at).isoformat():continue
-        ai,atr,ae=(ar.get(k) for k in ('issued','treasury','ending_common_shares'))
-        if not (all(type(x) is int for x in (ai,atr,ae)) and ai==issued and ai>=ae>0 and atr>=0 and ai-atr==ae):continue
-        r['annual_share_receipt']=a['receipt'];r['share_continuity_state']='ANNUAL_INTERIM_CURRENT_ISSUED_COMMON_COUNTS_AGREE'
-        # Require current complete disclosure inventory plus existing quality and
-        # strict TTM growth/profit evidence. Retain the existing R14 scoring thresholds.
+        # Daily correction/withdrawal inventory scanned through the market date;
+        # NOT a requirement that every company's statements have been collected.
+        # Other missing companies do not block this individually evidenced row.
+        # Maintain existing strict quality, TTM, share and date checks.
         r['state']='HOLD_DISCLOSURE_INVENTORY'
         if not inventory:continue
         r['state']='HOLD_QUALITY_OR_SCORE_EVIDENCE'
         parts=g.get('score_parts')
         if f['state']!='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY' or not isinstance(parts,dict) or any(type(parts.get(k)) is not int or parts[k] not in (0,15,25) for k in ('roe','owner_equity_leverage','ttm_vs_annual')):continue
+        selected=select_annual_valuation(day,mr[code],a['year'],eps,bps,official_by.get(code),model)
+        r['valuation_selection']=selected
+        valuation_selection_states[selected['state']]+=1
+        if selected.get('ratio_source'):valuation_sources[selected['ratio_source']]+=1
+        r['state']=selected['state']
+        if selected['state'] not in ('CALCULATED_ANNUAL_RATIOS','OFFICIAL_ANNUAL_RATIOS_RECONCILED'):continue
         r['state']='BELOW_DART_VALUATION_SCREEN'
-        val=25 if pe<=12 and pb<=D('1.5') else 15 if pe<=20 and pb<=3 else 0
+        screen_pe,screen_pb=D(selected['screen_per']),D(selected['screen_pbr'])
+        val=25 if screen_pe<=12 and screen_pb<=D('1.5') else 15 if screen_pe<=20 and screen_pb<=3 else 0
         if not val:continue
         score=sum(parts[k] for k in ('roe','owner_equity_leverage','ttm_vs_annual'))+val
         r['verified_research_score']=score
         gg='A' if score>=85 else 'B' if score>=65 else None
         if gg is None:r['state']='BELOW_DART_RESEARCH_B';continue
-        # Screening limit, NOT a fair price/recommendation. Annual PER and BPS
-        # reporting periods are explicitly separate; TTM profit used only for quality.
+        # Screening limit, NOT a fair price/recommendation. PER and PBR use
+        # the same annual filing; interim/TTM evidence is used only for quality.
         pem,pbm=(D(12),D('1.5')) if val==25 else (D(20),D(3))
         r.update(state='DART_SOURCE_VALIDATED_RESEARCH_AB',verified_research_grade=gg,
-                 screening_price_ceiling_krw=str(min(pem*eps,pbm*bps).to_integral_value(rounding=ROUND_FLOOR)),
+                 screening_price_ceiling_krw=str(min(pem*D(selected['ceiling_eps']),pbm*D(selected['ceiling_bps'])).to_integral_value(rounding=ROUND_FLOOR)),
                  screening_price_basis='EXISTING_R14_PER_PBR_THRESHOLDS_NOT_FAIR_PRICE')
         counts[gg]+=1
     report={'market_date':day,'scope_sha256':scope['scope_sha256'],'rows':rows,'verified_research_grade_counts':dict(counts),
             'eps_states':dict(eps_states),'bps_states':dict(bps_states),'kis_comparison_states':dict(comparisons),
+            'valuation_selection_states':dict(valuation_selection_states),'valuation_source_counts':dict(valuation_sources),
             'investment_decisions_authorized':False,'final_buy_signals':0,'official_ratios_verified':False}
     report['counts']=validate_stage(scope,report)
     return report
@@ -275,7 +385,11 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     sensitivity=numeric_sensitivity(scope,financial,kis,ratio,market,links,archive,reviewed,model)
     grade=evaluate_grade(scope,financial,sector,market,metrics,links)
     decision=decide(scope,financial,kis,ratio,grade,sensitivity,market,links,metrics,holds,archive,entries,reviews or {},model)
-    direct=dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes if source_hashes is not None else {})
+    # Only the existing authenticated reviewed-bundle path may provide
+    # official comparison rows. Ordinary KIS observations never qualify.
+    official=reviewed if review_state=='REVIEWED_INPUT_ASSERTIONS_ACCEPTED_RESEARCH_ONLY' else []
+    direct=dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,
+                                  source_hashes if source_hashes is not None else {},official,model)
     direct_rows=index(direct['rows'],'code')
     snapshot=make_snapshot(scope,financial,kis,sector,grade)
     normalized=krx_close_ratio_research(scope,market,archive)
@@ -300,7 +414,8 @@ def run_stages(scope,metrics,links,holds,market,model,archive,reviewed,review_st
     validate_snapshot(snapshot)
     return snapshot,share,{'financial':financial['counts'],'annual_link_diagnostics':financial['annual_link_diagnostic_counts'],'annual_link_diagnostic_rows':financial['annual_link_diagnostic_rows'],'kis':kis['counts'],'krx_close_ratio_research':normalized['counts'],'krx_close_mismatch_research_hypotheses':normalized['mismatched_price_hypotheses'],'sector':sector['counts'],'grade':grade['counts'],'ratio_evidence':ratio['counts'],'ratio_numeric_matches':ratio['numeric_match_counts'],'valuation_sensitivity':sensitivity['counts'],'reviewed_screen':decision['counts'],'reviewed_screen_grade_counts':decision['reviewed_screen_counts'],
         'dart_verified_research_grade_counts':direct['verified_research_grade_counts'],'dart_verified_research_states':direct['counts'],
-        'dart_reported_eps_states':direct['eps_states'],'dart_bps_states':direct['bps_states'],'dart_kis_comparison_states':direct['kis_comparison_states']}
+        'dart_reported_eps_states':direct['eps_states'],'dart_bps_states':direct['bps_states'],'dart_kis_comparison_states':direct['kis_comparison_states'],
+        'dart_valuation_selection_states':direct['valuation_selection_states'],'dart_valuation_source_counts':direct['valuation_source_counts']}
 
 
 def sessions_between(start,end):
@@ -537,8 +652,60 @@ def dart_research_self_test():
             return dart_verified_research(root,scope,ff,gg,m,metrics,ll,[],ee,arc,{})
         res=run();r=res['rows'][0]
         assert res['verified_research_grade_counts']=={'A':1} and r['verified_research_grade']=='A'
-        assert r['annual_per']=='10' and r['pbr']=='1' and r['screening_price_ceiling_krw']=='1200'
+        from decimal import Decimal as D
+        assert r['annual_per']=='10' and r['bps']=='950' and D(r['pbr'])==D(1000)/D(950) and r['screening_price_ceiling_krw']=='1200'
+        assert r['annual_eps_receipt']==r['bps_receipt']==rc and r['bps_asof']=='2025-12-31'
+        assert r['interim_bps']=='1000' and r['interim_bps_receipt']==cur_rc
+        annual_review=r['annual_basis_review']
+        assert annual_review['per']=='10.00' and annual_review['pbr']=='1.05' and annual_review['bps']=='950'
+        assert annual_review['official_krx_ratios_verified'] is False
+        # A grade must use annual BPS rather than interim BPS near a threshold.
+        # With price 1,450, annual PBR exceeds 1.5 whereas interim PBR is 1.45.
+        # Annual PER 14.5 already triggers 15 points, so make reported annual
+        # EPS 150 in an isolated new fixture before checking the PBR boundary.
+        aa2=source(rc,2025,'annual',10_000_000_000,95_000_000_000,150)
+        ll2=deepcopy(links);ll2['inputs'][f'{code}:2025:annual']=aa2
+        m2=[{**market[0],'TDD_CLSPRC':'1450','MKTCAP':'145000000000'}]
+        z=run(m=m2,ll=ll2)['rows'][0]
+        assert z['verified_research_score']==90 and D(z['pbr'])>D('1.5') and D(z['interim_pbr_at_krx_close'])<D('1.5')
+        # Restore fixture bytes and same receipt metadata for the original tests.
+        aa_restored=source(rc,2025,'annual',10_000_000_000,95_000_000_000,100)
+        links['inputs'][f'{code}:2025:annual']=aa_restored
+        aa=aa_restored
+        # Annual display comparison can pass independently of interim proof;
+        # the original grade gate must still fail closed.
+        ep=deepcopy(entries);ep.pop(tid)
+        zz=run(ee=ep)['rows'][0]
+        assert zz['annual_basis_review']['state']=='ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY'
+        assert zz['state']=='HOLD_COMMON_TOTAL_SHARE_PROOF' and zz['verified_research_grade'] is None
         assert not (r['official_krx_ratios_verified'] or r['investment_authorized'] or r['buy_signal'])
+        assert r['valuation_selection']['ratio_source']=='DART_ANNUAL_CALCULATED'
+        candidate={'code':code,'market_date':day,'market':'KOSPI','source_kind':'KRX_OFFICIAL',
+                   'accounting_basis':'2025_ANNUAL_CFS','eps':'100','bps':'950','per':'10.00','pbr':'1.05'}
+        # Synthetic qualifier only; real pipeline uses the existing Stage7
+        # evidence/date/class/close/positive-value qualifier and reviewed bundle.
+        model_fixture={'qualify':lambda row,m,d:row.get('approved') is True}
+        def pick(row=None,m=market[0],e=D(100),b=D(950)):
+            return select_annual_valuation(day,m,year,e,b,row,model_fixture)
+        assert pick()['ratio_source']=='DART_ANNUAL_CALCULATED'
+        assert pick(candidate)['official_comparison_state']=='OFFICIAL_REVIEW_OR_ARITHMETIC_UNVERIFIED'
+        official={**candidate,'approved':True}
+        assert pick(official)['ratio_source']=='KRX_OFFICIAL_REVIEWED_DISPLAY'
+        assert pick({**official,'accounting_basis':'TTM'})['ratio_source']=='DART_ANNUAL_CALCULATED'
+        assert pick({**official,'market_date':'20261125'})['ratio_source']=='DART_ANNUAL_CALCULATED'
+        assert pick({**official,'source_kind':'KIS_BROKER'})['ratio_source']=='DART_ANNUAL_CALCULATED'
+        assert pick({**official,'bps':'951'})['state']=='HOLD_OFFICIAL_SAME_BASIS_CONFLICT'
+        assert pick({**official,'pbr':'1.06'})['state']=='HOLD_OFFICIAL_SAME_BASIS_CONFLICT'
+        # The actual scoring path consumes selected official ratios but never
+        # grants final trade authority; conflicts block that individual stock.
+        x=dart_verified_research(root,scope,fr,g,market,metrics,links,[],entries,None,{},[official],model_fixture)
+        assert x['verified_research_grade_counts']=={'A':1}
+        assert x['rows'][0]['valuation_selection']['ratio_source']=='KRX_OFFICIAL_REVIEWED_DISPLAY'
+        assert x['valuation_source_counts']=={'KRX_OFFICIAL_REVIEWED_DISPLAY':1}
+        assert not x['final_buy_signals'] and not x['investment_decisions_authorized']
+        x=dart_verified_research(root,scope,fr,g,market,metrics,links,[],entries,None,{},[{**official,'bps':'951'}],model_fixture)
+        assert x['counts']['HOLD_OFFICIAL_SAME_BASIS_CONFLICT']==1 and not x['verified_research_grade_counts']
+        print('OFFICIAL_FIRST_CALCULATED_FALLBACK_SELF_TEST_PASS')
         gb=deepcopy(g);gb['rows'][0]['score_parts']={'roe':15,'owner_equity_leverage':15,'ttm_vs_annual':15,'market_cap_ratio_proxy':25}
         assert run(gg=gb)['verified_research_grade_counts']=={'B':1}
         gb['rows'][0]['research_grade']=None
@@ -564,7 +731,32 @@ def dart_research_self_test():
         raw=exact_dart_archive(root,aa,day,{})
         assert raw and direct_annual_eps(raw)[0]==100
         assert direct_annual_eps(raw+[{**raw[-1],'thstrm_amount':'101'}])[0] is None
-        print('DART_SOURCE_VALIDATED_RESEARCH_AB_SELF_TEST_PASS 15')
+        # One fully evidenced eligible stock and one entirely missing eligible
+        # stock: the latter must not postpone the former's screening grade.
+        other='000002'
+        m_partial=market+[{**market[0],'ISU_CD':other}]
+        c_partial={**cl,'row_count':2,'rows':cl['rows']+[{**cl['rows'][0],'ISU_SRT_CD':other}]}
+        s_partial=build_scope(day,m_partial,c_partial)
+        def expand(report,missing):
+            return {**report,'scope_sha256':s_partial['scope_sha256'],
+                    'rows':report['rows']+[{'code':other,'market_date':day,**missing}]}
+        f_partial=expand(fr,{'state':'HOLD_ANNUAL_RECEIPT_EVIDENCE','annual_receipt':None,'financial_evidence_state':'HOLD_ANNUAL_RECEIPT_EVIDENCE'})
+        g_partial=expand(g,{'state':'HOLD_SCORE_RECEIPT_EVIDENCE','score_parts':None})
+        met_partial=metrics+[{'code':other,'market_date':day,'year':str(year),'annual_receipt':'','corp_code':'87654321','fs_div':'CFS'}]
+        def partial(ll):
+            return dart_verified_research(root,s_partial,f_partial,g_partial,m_partial,met_partial,ll,[],entries,None,{})
+        z=partial(links)
+        zz=index(z['rows'],'code')
+        assert z['verified_research_grade_counts']=={'A':1} and zz[code]['verified_research_grade']=='A'
+        assert zz[other]['state']=='HOLD_DART_ANNUAL_RECEIPT' and zz[other]['verified_research_grade'] is None
+        assert z['bps_states']['ANNUAL_DIAGNOSTIC_ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY']==1
+        assert not z['investment_decisions_authorized'] and z['final_buy_signals']==0
+        bad=deepcopy(links);bad['filing_inventory_complete']=False
+        assert partial(bad)['verified_research_grade_counts']=={}
+        bad=deepcopy(links);bad['decisions'][f'{code}:2025:annual']['result']='HOLD_ANNUAL_WITHDRAWAL_REVIEW'
+        assert partial(bad)['verified_research_grade_counts']=={}
+        print('DART_PARTIAL_COMPANY_COVERAGE_SELF_TEST_PASS')
+        print('DART_SOURCE_VALIDATED_RESEARCH_AB_ANNUAL_BASIS_SELF_TEST_PASS')
 
 
 
