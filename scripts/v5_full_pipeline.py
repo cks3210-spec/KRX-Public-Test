@@ -17,6 +17,7 @@ from v5_full_ratio_evidence import diagnose
 from v5_full_decision import decide, load_reviews
 from v5_full_grade_strategy import evaluate_grade
 from v5_full_performance_briefing import make_snapshot, validate_snapshot, track, briefing, positive
+from v5_full_annual_peer import peer_daily, existing_cohorts, direct_delta, direct_track, cohort_path
 
 REL=Path('data/v5_full_research/snapshots')
 MAGIC=b'V5SNAP1\x00'
@@ -561,6 +562,13 @@ def run(root,out,persist=False):
     reviews,review_status=load_reviews(root,day,key)
     available_date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
     snapshot,share,counts=run_stages(scope,metrics,links,holds,market,model,archive,reviewed,state,entries,hashes_,reviews,available_date,root)
+    # Separate conditional annual peer price, never an input to legacy grades or buys.
+    peer=peer_daily(root,scope,market,snapshot,links,model,key,hashes_)
+    for row in snapshot['rows']:
+        if row['code'] in peer['rows']:row['annual_peer_price_research']=peer['rows'][row['code']]
+    snapshot['upstream_sha256']['annual_peer_price']=digest(peer)
+    snapshot['snapshot_sha256']=digest({k:v for k,v in snapshot.items() if k!='snapshot_sha256'})
+    validate_snapshot(snapshot)
     folder=root/REL;previous=[]
     for p in sorted(folder.glob('*.aes')):
         require(valid_day(p.stem)<=day,'FUTURE_SNAPSHOT');previous.append(read_snapshot(p,key))
@@ -573,8 +581,20 @@ def run(root,out,persist=False):
     elif complete and inventory:
         previous.append(snapshot);persist_state='NEW_SNAPSHOT_READY' if persist else 'NEW_SNAPSHOT_NOT_PERSISTED';save=persist
     if not inventory and not existing:persist_state='HOLD_FILING_INVENTORY_INCOMPLETE'
-    sessions,prices,hist=history(root,day,market,previous)
+    # Direct annual grades use an append-only independent cohort, even with no KIS archive.
+    cohort_hashes={};cohorts=existing_cohorts(root,key,read_snapshot,cohort_hashes)
+    require(all(c['market_date']<=day for c in cohorts),'FUTURE_DIRECT_COHORT')
+    strict_inventory=inventory and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error')
+    delta=direct_delta(snapshot,cohorts,strict_inventory,peer)
+    if delta:cohorts.append(delta)
+    sessions,prices,hist=history(root,day,market,previous+cohorts)
     performance=track(previous,sessions,prices,day)
+    direct_perf=direct_track(cohorts,sessions,prices,day)
+    counts['annual_peer_daily_price_states']=peer['price_states']
+    counts['annual_peer_daily_reference_states']={peer['state']:1}
+    counts['annual_peer_daily_filter_counts']=peer.get('peer_filter_counts',{})
+    counts['dart_direct_cohort_grade_counts']=direct_perf['grade_counts']
+    counts['dart_direct_cohort_performance_counts']=direct_perf['horizon_counts']
     report=briefing(scope,snapshot,performance)
     report.update(state='FULL_SCOPE_RESEARCH_ONLY',same_date_complete_kis=complete,share_evidence=share,stage_counts=counts,
                   snapshot_state=persist_state,history=hist,financial_api_calls=0,review_state=review_status,
@@ -586,11 +606,14 @@ def run(root,out,persist=False):
     eligible={r['code'] for r in scope['rows'] if r['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY'}
     counts['latest_interim_growth_research']=dict(Counter(r.get('latest_interim_growth_state') or 'HOLD_INTERIM_METRICS_NOT_AVAILABLE' for r in metrics if r['code'] in eligible))
     report['kis_scope_reconciliation']=kis_reconciliation
+    report['dart_direct_research_performance']=direct_perf
+    report['annual_peer_reference_summary']={k:v for k,v in peer.items() if k!='rows'}
     if kis_reconciliation['state']=='HOLD_STALE_SCOPE_UNRECONCILED':report['blockers'].append('KIS delayed-scope capture not reconciled; no complete coverage claim')
     report['filing_inventory_complete']=inventory
     report['filing_scanned_through']=links.get('filing_scanned_through')
     if not inventory:report['blockers'].append('Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot')
-    require(all(file_sha(root/rel)==h for rel,h in {**hashes_,**hist['source_sha256']}.items()),'SOURCE_CHANGED')
+    require(all(file_sha(root/rel)==h for rel,h in {**hashes_,**hist['source_sha256'],**cohort_hashes}.items()),'SOURCE_CHANGED')
+    if persist and delta:write_snapshot(cohort_path(root,delta),delta,key)
     if save:write_snapshot(folder/f'{day}.aes',snapshot,key);report['snapshot_state']='NEW_SNAPSHOT_ENCRYPTED'
     # The first cohort is immutable; subsequent research revisions are separately encrypted.
     if persist and complete and inventory:
