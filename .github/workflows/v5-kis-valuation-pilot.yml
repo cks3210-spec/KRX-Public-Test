@@ -202,7 +202,12 @@ jobs:
                   if sign in ('1','2'):prior=price-abs(diff)
                   elif sign in ('4','5'):prior=price+abs(diff)
                   elif sign=='3' and diff==0:prior=price
-              return {**{k:str(v) if v is not None else None for k,v in vals.items()},'sector_name_kis':sector_name(o.get('bstp_kor_isnm')),'observed_price':str(price) if price is not None else None,'implied_previous_close':str(prior) if prior is not None and prior>0 else None,'previous_close_match':prior==ref if prior is not None and ref is not None else None,'observed_at_kst':dt.datetime.now(KST).isoformat(),'ratio_effective_date_verified':False,'official_krx_per_pbr_verified':False}
+              # Reuse fields from the existing authenticated KRX-J quote; no new request.
+              # Missing/unrecognized values are preserved as null, never assumed clear.
+              risk_allowed={'iscd_stat_cls_code':('00','51','52','53','54','55','57','58','59'),'mrkt_warn_cls_code':('00','01','02','03')}
+              risk_allowed.update({k:('Y','N') for k in ('temp_stop_yn','mang_issu_cls_code','sltr_yn','invt_caful_yn','short_over_yn')})
+              risk={k:o.get(k) if isinstance(o.get(k),str) and o[k] in allowed else None for k,allowed in risk_allowed.items()}
+              return {**{k:str(v) if v is not None else None for k,v in vals.items()},'trading_risk_source':'KIS_INQUIRE_PRICE_KRX_J','trading_risk_flags':risk,'sector_name_kis':sector_name(o.get('bstp_kor_isnm')),'observed_price':str(price) if price is not None else None,'implied_previous_close':str(prior) if prior is not None and prior>0 else None,'previous_close_match':prior==ref if prior is not None and ref is not None else None,'observed_at_kst':dt.datetime.now(KST).isoformat(),'ratio_effective_date_verified':False,'official_krx_per_pbr_verified':False}
 
           def daily_chart_params(code,day):
               # FHKST03010100: 0=adjusted, 1=original; use KRX original close.
@@ -325,6 +330,10 @@ jobs:
               fixture={'rt_cd':'0','output':{'stck_shrn_iscd':'005930','per':'10','pbr':'1','eps':'100','bps':'1000','stck_prpr':'1000','prdy_vrss':'0','prdy_vrss_sign':'3','bstp_kor_isnm':'전기전자'}}
               r=inspect(fixture,'005930',Decimal('1000'));assert r['sector_name_kis']=='전기전자' and r['previous_close_match'] is True
               assert r['official_krx_per_pbr_verified'] is False and r['ratio_effective_date_verified'] is False
+              assert set(r['trading_risk_flags'].values())=={None}
+              fixture['output'].update(iscd_stat_cls_code='00',mrkt_warn_cls_code='00',temp_stop_yn='N',mang_issu_cls_code='N',sltr_yn='N',invt_caful_yn='N',short_over_yn='N')
+              assert inspect(fixture,'005930',None)['trading_risk_flags']['temp_stop_yn']=='N'
+              fixture['output']['mrkt_warn_cls_code']='unexpected';assert inspect(fixture,'005930',None)['trading_risk_flags']['mrkt_warn_cls_code'] is None
               fixture['output'].pop('bstp_kor_isnm');assert inspect(fixture,'005930',None)['sector_name_kis'] is None
               assert not due(BOOT,BOOT+dt.timedelta(hours=23)) and due(BOOT,BOOT+dt.timedelta(hours=25))
               close=dt.datetime(2026,11,30,6,30,tzinfo=UTC)
