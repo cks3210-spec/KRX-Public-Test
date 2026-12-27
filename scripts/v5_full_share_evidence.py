@@ -29,6 +29,31 @@ def number(v):
     s=str(v).strip().replace(',','')
     return int(s) if re.fullmatch(r'[0-9]{1,18}',s) else None
 
+INTERIM_OMITTED='HOLD_INTERIM_SHARE_NUMBERS_NOT_REPORTED'
+
+def omitted_interim(rows,corp,rc,year,period):
+    # An immutable receipt with blank total and note is an availability marker,
+    # never common-share evidence and never zero shares.
+    if period not in ('q1','half','q3') or len(rows)!=2:return None
+    day=year+'-'+{'q1':'03-31','half':'06-30','q3':'09-30'}[period]
+    if any(x.get('corp_code')!=corp or x.get('rcept_no')!=rc or x.get('stlm_dt')!=day for x in rows):return None
+    by={re.sub(r'\s+','',str(x.get('se',''))):x for x in rows}
+    if set(by)!={'합계','비고'}:return None
+    blank=lambda v:v is None or (isinstance(v,str) and v.strip() in ('','-','–','—'))
+    if not all(blank(by['합계'].get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')):return None
+    meta={'rcept_no','corp_code','corp_cls','corp_name','stlm_dt','se'}
+    benign={'','-','–','—','0','해당사항없음','해당없음','해당사항없습니다','변동없음','없음','해당사항없음.'}
+    if any(v is not None and re.sub(r'\s+','',str(v)) not in benign for k,v in by['비고'].items() if k not in meta):return None
+    # Other numeric/text total fields, if present, may be material; reject
+    # rather than interpret them as no capital changes.
+    if any(not blank(v) and str(v).strip() not in ('0','0.0') for k,v in by['합계'].items() if k not in meta and k!='isu_stock_totqy'):return None
+    return {'state':INTERIM_OMITTED,'receipt':rc,'equity_date':day,'source':'stockTotqySttus','ending_proof_version':ENDING_PROOF_VERSION,'not_common_share_proof':True}
+
+def interim_not_reported(entry,task):
+    if not isinstance(entry,dict) or entry.get('task')!=task or task.get('kind')!='ending' or task.get('period') not in ('q1','half','q3'):return False
+    r=entry.get('result',{});day=task['year']+'-'+{'q1':'03-31','half':'06-30','q3':'09-30'}[task['period']]
+    return (r.get('state')==INTERIM_OMITTED and r.get('receipt')==task.get('receipt') and r.get('equity_date')==day and r.get('source')=='stockTotqySttus' and r.get('not_common_share_proof') is True and r.get('ending_proof_version')==ENDING_PROOF_VERSION and re.fullmatch(r'[0-9a-f]{64}',str(r.get('response_sha256',''))) is not None and not any(k in r for k in ('issued','treasury','ending_common_shares','capital_structure_state')))
+
 def ending(data,corp,rc,year,period):
     if data.get('status')!='000': return {'state':'API_'+str(data.get('status','UNKNOWN')) if re.fullmatch(r'\d{3}',str(data.get('status',''))) else 'API_UNEXPECTED'}
     rows=data.get('list',[])
@@ -51,7 +76,9 @@ def ending(data,corp,rc,year,period):
         return (issued,treasury,dist) if issued==treasury+dist else None
     cls=lambda x:re.sub(r'\s+','',str(x.get('se','')))
     candidates=[r for r in rows if cls(r) in ('보통주','보통주식') and r.get('corp_code')==corp and r.get('rcept_no')==rc]
-    if len(candidates)!=1:return {'state':'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS'}
+    if len(candidates)!=1:
+        omitted=omitted_interim(rows,corp,rc,year,period) if not candidates else None
+        return omitted or {'state':'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS'}
     r=candidates[0]; values=qty(r)
     if values is None or values[2]<=0:return {'state':'HOLD_SHARE_ARITHMETIC'}
     issued,treasury,dist=values
@@ -414,7 +441,10 @@ def cooldown(entry,task,day):
 def collect_task(client,task):
     if task['kind']=='ending':
         raw=client.get('stockTotqySttus.json',{'corp_code':task['corp_code'],'bsns_year':task['year'],'reprt_code':REPORTS[task['period']]})
-        try:return ending(json.loads(raw),task['corp_code'],task['receipt'],task['year'],task['period']) if raw else {'state':'HOLD_REQUEST_FAILED'}
+        try:
+            result=ending(json.loads(raw),task['corp_code'],task['receipt'],task['year'],task['period']) if raw else {'state':'HOLD_REQUEST_FAILED'}
+            if result['state']==INTERIM_OMITTED:result['response_sha256']=hashlib.sha256(raw).hexdigest()
+            return result
         except (TypeError,ValueError,AttributeError):return {'state':'HOLD_INVALID_RESPONSE'}
     raw=client.get('document.xml',{'rcept_no':task['receipt']})
     if not raw:return {'state':'HOLD_REQUEST_FAILED'}
@@ -546,6 +576,7 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,p
         return (task['kind']!='ending',task['code'] not in quality_codes,task['code'] not in priority_codes,known,tid)
     for tid,task in sorted(tasks.items(),key=priority):
         old=entries.get(tid);old_ok=reusable(old,task)
+        if interim_not_reported(old,task):counts['CACHE_REUSED_INTERIM_NOT_REPORTED']+=1;continue
         upgrade=bool(old_ok and unresolved_ending_upgrade(old,task))
         if old_ok and not upgrade:counts['CACHE_REUSED']+=1;continue
         if active_task_ids is not None and tid not in active_task_ids:
@@ -590,6 +621,8 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,p
             save_cache(path,entries,key);continue
         if reusable(entry,task):
             entries[tid]=entry;changed+=1;save_cache(path,entries,key)
+        elif interim_not_reported(entry,task):
+            entries[tid]=entry;metadata+=1;save_cache(path,entries,key)
         elif day and client.calls>before:
             entries[tid]=retry_metadata(task,result,entries.get(tid),day)
             if xml_diagnostics is not None and entries[tid]['result']['unchanged_invalid_document']:
