@@ -1,9 +1,23 @@
 {
   "market_date": "20261224",
-  "state": "ATTEMPT_RESERVED",
+  "state": "ATTEMPT_FINISHED",
   "max_calls": 200,
   "prior_api_calls": 0,
   "history": [],
   "run_id": "52189275153",
-  "reserved_kst": "2026-12-28T08:38:38.861470+09:00"
+  "reserved_kst": "2026-12-28T08:38:38.861470+09:00",
+  "planned_tasks": 305,
+  "api_calls": 0,
+  "cache_updates": 0,
+  "collection_counts": {
+    "CACHE_REUSED": 19,
+    "CACHE_REUSED_INTERIM_NOT_REPORTED": 7,
+    "DEFERRED_NOT_REQUIRED_FOR_ANNUAL_VALUATION": 279
+  },
+  "collection_stop_reason": "NO_BUDGET_PENDING_TASKS",
+  "collection_time_budget_seconds": 4500,
+  "collection_elapsed_seconds": 0.0,
+  "xml_error_types": {},
+  "parser_version": 6,
+  "cumulative_api_calls": 0
 }
