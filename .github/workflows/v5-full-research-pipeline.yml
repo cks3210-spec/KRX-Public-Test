@@ -3,7 +3,7 @@ name: KRX v5 Full Market Research Pipeline
   workflow_dispatch:
     inputs:
       mode:
-        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = isolated bounded API test; reuse-source = import verified proof and replay; evaluate = existing production path'
+        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = diagnose only unresolved share evidence; reuse-source = import verified proof and replay; evaluate = existing production path'
         type: choice
         options: [self-test, audit-saved, audit-source, reuse-source, evaluate]
         default: self-test
@@ -462,7 +462,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -473,193 +473,145 @@ jobs:
           python-version: '3.11'
       - name: Install existing readers
         run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
-      - name: Isolated focused DART and public financial data source trial
+      - name: Diagnose only remaining share receipt or class holds and KRX cap mismatch
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           set -euo pipefail
           trap 'rc=$?; trap - EXIT; git diff --quiet --exit-code && test -z "$(git status --porcelain --untracked-files=all)" || exit 1; exit "$rc"' EXIT
           python - <<'PY'
-          import datetime as dt
-          import json
-          import os
-          import re
-          import sys
-          import tempfile
+          """Read-only reason audit of the seven unresolved ending-share responses.
+          Keep exact original replies encrypted, no successful task re-requests, no FSC.
+          """
+          import base64,datetime as dt,json,os,re,sys
           from collections import Counter
-          from decimal import Decimal, InvalidOperation
+          from decimal import Decimal as D
           from pathlib import Path
-          from urllib.parse import urlencode, unquote
-          from urllib.request import Request, build_opener, HTTPRedirectHandler
-
           sys.path.insert(0,'scripts')
+          from v5_evaluation_scope import index,file_sha,require
           from v5_full_financial_evaluation import load_sources,evaluate,csv_rows
-          from v5_evaluation_scope import index, file_sha, require
-          from v5_full_share_evidence import (plan_scope, priority_research_codes, focus_annual_valuation_tasks,
-              CACHE_REL,load_cache,save_cache,reusable,run_collection,Client)
-          from v5_full_pipeline import run_stages,reader,reviewed_bundle,exact_dart_archive,direct_annual_eps
+          from v5_full_share_evidence import (CACHE_REL,REPORTS,Client,ending,load_cache,save_cache,reusable,
+              plan_scope,priority_research_codes,focus_annual_valuation_tasks)
+          from v5_full_pipeline import run_stages,reader,reviewed_bundle
+          from v5_full_ratio_evidence import period_end
+          DAY='20261223';CAP=7;LIMIT=1024*1024;EXACT='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
 
-          class NoRedirect(HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs):return None
+          def exact_proof(entry,task):
+              if not reusable(entry,task):return False
+              r=entry['result'];i,t,e=(r.get(k) for k in ('issued','treasury','ending_common_shares'))
+              return (r.get('capital_structure_state')==EXACT and r.get('receipt')==task['receipt'] and
+                      r.get('equity_date')==period_end(task).isoformat() and all(type(x) is int for x in (i,t,e)) and i>=e>0 and t>=0 and i==t+e)
 
-          def fetch_json(url,params):
-              # Fixed HTTPS destinations only; never expose query strings, credentials,
-              # returned records, or exception strings in the public Actions log.
-              allowed={'https://opendart.fss.or.kr/api/company.json',
-                       'https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2'}
-              require(url in allowed,'SOURCE_URL_NOT_ALLOWED')
-              try:
-                  with build_opener(NoRedirect()).open(Request(url+'?'+urlencode(params),headers={'User-Agent':'KRX-v5-source-audit/1'}),timeout=25) as r:
-                      b=r.read(2*1024*1024+1)
-                  if len(b)>2*1024*1024:return None,'RESPONSE_TOO_LARGE'
-                  try:
-                      d=json.loads(b)
-                      return (d,'JSON') if isinstance(d,dict) else (None,'INVALID_JSON')
-                  except (ValueError,TypeError):
-                      m=re.search(rb'<returnReasonCode>\s*([0-9]{1,3})\s*</returnReasonCode>',b)
-                      return None,('API_'+m.group(1).decode('ascii') if m else 'NON_JSON_RESPONSE')
-              except Exception as e:
-                  code=getattr(e,'code',None)
-                  return None,('HTTP_'+str(code) if type(code) is int and 100<=code<=599 else 'REQUEST_FAILED')
+          def label(v):
+              s=re.sub(r'\s+','',str(v or ''))
+              if not s:return 'EMPTY'
+              # A bounded class label only, not a narrative, receipt, number or raw record.
+              if re.fullmatch(r'[가-힣A-Za-z·()（）\[\]/_\-]{1,40}',s) and any(x in s for x in ('주','합계','총계','계','비고')):return s
+              return 'OTHER_LABEL'
 
-          def numeric(x):
-              try:
-                  d=Decimal(str(x).replace(',',''))
-                  return d if d.is_finite() else None
-              except (InvalidOperation,ValueError):return None
+          def receipt_relation(rc,expected):
+              if not isinstance(rc,str) or not re.fullmatch(r'\d{14}',rc):return 'INVALID_RECEIPT'
+              if rc==expected:return 'EXACT_RECEIPT'
+              if rc[:8]==expected[:8]:return 'SAME_DATE_DIFFERENT_RECEIPT'
+              return 'LATER_RECEIPT_DATE' if rc[:8]>expected[:8] else 'EARLIER_RECEIPT_DATE'
 
-          def probe_fsc(root,scope,financial,links,quality,dart_key,public_key,fetch=fetch_json):
-              result={'state':'NOT_TESTED','dart_company_calls':0,'fsc_calls':0,'compared_fields':0,'exact_fields':0}
-              if not public_key:return {**result,'state':'PUBLIC_DATA_KEY_MISSING'}
-              if not dart_key:return {**result,'state':'DART_KEY_MISSING'}
-              if not quality:return {**result,'state':'NO_QUALITY_SAMPLE'}
-              # One deterministic, existing quality-pass company. This verifies
-              # access and same-period/currency/account definitions, not market coverage.
-              code=sorted(quality)[0];f=index(financial['rows'],'code')[code];rc=f.get('annual_receipt')
-              aa=[a for k,a in links['inputs'].items() if k.split(':')[0]==code and a.get('receipt')==rc and
-                  a.get('period')=='annual' and a.get('fs_div')=='CFS' and links['decisions'].get(k,{}).get('receipt')==rc]
-              if len(aa)!=1:return {**result,'state':'SAMPLE_RECEIPT_MISSING'}
-              a=aa[0];corp=a['corp_code'];year=a['year']
-              if not (re.fullmatch(r'\d{8}',corp) and type(year) is int):return {**result,'state':'SAMPLE_IDENTITY_INVALID'}
-              d,status=fetch('https://opendart.fss.or.kr/api/company.json',{'crtfc_key':dart_key,'corp_code':corp})
-              result['dart_company_calls']=1
-              if not d:return {**result,'state':'DART_COMPANY_'+status}
-              crno=re.sub(r'[^0-9]','',str(d.get('jurir_no','')))
-              if d.get('status')!='000' or d.get('stock_code')!=code or not re.fullmatch(r'\d{13}',crno):
-                  return {**result,'state':'DART_COMPANY_IDENTITY_UNVERIFIED'}
-              d,status=fetch('https://apis.data.go.kr/1160100/service/GetFinaStatInfoService_V2/getSummFinaStat_V2',
-                  {'serviceKey':unquote(public_key),'resultType':'json','pageNo':1,'numOfRows':100,'crno':crno,'bizYear':year})
-              result['fsc_calls']=1
-              if not d:return {**result,'state':'FSC_'+status}
-              r=d.get('response',{})
-              h=r.get('header',{}) if isinstance(r,dict) else {}
-              sc=str(h.get('resultCode',''))
-              if sc not in ('00','0','0000'):
-                  return {**result,'state':'FSC_API_'+sc if re.fullmatch(r'\d{1,4}',sc) else 'FSC_API_UNVERIFIED'}
-              body=r.get('body',{});items=body.get('items',{}) if isinstance(body,dict) else {}
-              rows=items.get('item',[]) if isinstance(items,dict) else items
-              if isinstance(rows,dict):rows=[rows]
-              total=numeric(body.get('totalCount')) if isinstance(body,dict) else None
-              if not isinstance(rows,list) or total is None or total!=len(rows):
-                  return {**result,'state':'FSC_INCOMPLETE_PAGE'}
-              exact=[x for x in rows if isinstance(x,dict) and str(x.get('crno'))==crno and str(x.get('bizYear'))==str(year)
-                     and str(x.get('basDt'))==str(year)+'1231' and str(x.get('fnclDcd'))=='110' and x.get('curCd')=='KRW']
-              if len(exact)!=1:return {**result,'state':'FSC_SAME_ANNUAL_CFS_KRW_NOT_UNIQUE','returned_rows':len(rows)}
-              x=exact[0];ac=a.get('accounts',{});assets=numeric(ac.get('assets'));liab=numeric(ac.get('liabilities'))
-              # Do not confuse total equity/net income with parent-owner capital/profit.
-              pairs={'assets':(numeric(x.get('enpTastAmt')),assets),
-                     'liabilities':(numeric(x.get('enpTdbtAmt')),liab),
-                     'total_equity':(numeric(x.get('enpTcptAmt')),assets-liab if None not in (assets,liab) else None),
-                     'revenue':(numeric(x.get('enpSaleAmt')),numeric(ac.get('revenue')))}
-              matched=sum(v is not None and e is not None and v==e for v,e in pairs.values())
-              compared=sum(v is not None and e is not None for v,e in pairs.values())
-              return {**result,'state':'FSC_SAMPLE_MATCH' if matched==compared==len(pairs) else 'FSC_SAMPLE_INCOMPLETE_OR_DIFFERENT',
-                      'compared_fields':compared,'exact_fields':matched,'returned_rows':len(rows),
-                      'parent_equity_and_eps_verified':False,'marketwide_coverage_verified':False}
+          def diagnose(raw,task):
+              result={'state':'HOLD_REQUEST_FAILED','reason':'NO_RESPONSE'}
+              if not raw:return result,None
+              if len(raw)>LIMIT:return {'state':'HOLD_INVALID_RESPONSE','reason':'DIAGNOSTIC_SIZE_LIMIT'},None
+              try:d=json.loads(raw)
+              except (ValueError,TypeError):return {'state':'HOLD_INVALID_RESPONSE','reason':'INVALID_JSON'},None
+              if not isinstance(d,dict):return {'state':'HOLD_INVALID_RESPONSE','reason':'NON_OBJECT_RESPONSE'},None
+              current=ending(d,task['corp_code'],task['receipt'],task['year'],task['period']);state=current['state'];r={'state':state}
+              if d.get('status')!='000':return {**r,'reason':'API_STATUS'},d
+              rows=d.get('list');
+              if not isinstance(rows,list) or not rows or any(not isinstance(x,dict) for x in rows):return {**r,'reason':'INVALID_ROW_LIST'},d
+              corp=[x for x in rows if x.get('corp_code')==task['corp_code']];bound=[x for x in corp if x.get('rcept_no')==task['receipt']]
+              common=[x for x in bound if re.sub(r'\s+','',str(x.get('se',''))) in ('보통주','보통주식')];date=period_end(task).isoformat()
+              r.update(response_rows=len(rows),matching_company_rows=len(corp),matching_receipt_rows=len(bound),matching_common_rows=len(common),
+                       matching_period_rows=sum(x.get('stlm_dt')==date for x in bound),receipt_relations=dict(Counter(receipt_relation(x.get('rcept_no'),task['receipt']) for x in corp)),
+                       receipt_bound_class_labels=dict(Counter(label(x.get('se')) for x in bound)))
+              if not corp:reason='RETURNED_COMPANY_NOT_MATCHED'
+              elif not bound:reason='REQUESTED_RECEIPT_NOT_RETURNED'
+              elif not common:reason='NO_EXACT_COMMON_CLASS_LABEL'
+              elif len(common)>1:reason='MULTIPLE_COMMON_CLASS_ROWS'
+              elif state=='ENDING_COMMON_SHARE_CANDIDATE':reason='EXACT_COMMON_PROOF_NOW_AVAILABLE' if current.get('capital_structure_state')==EXACT else 'TOTAL_OR_OTHER_CLASS_NOT_PROVED'
+              else:reason=state
+              r['reason']=reason
+              # Diagnostic only: a case with explicit, unambiguous common-share wording
+              # may be eligible for a later reviewed narrow alias change. No normalization
+              # of records, dates or numbers here and no promotion from this hypothesis.
+              return r,d
 
-          def grade_summary(snapshot):
-              c=Counter();sources=Counter();states=Counter()
-              for row in snapshot['rows']:
-                  dr=row['dart_verified_research'];states[dr['state']]+=1
-                  g=dr.get('verified_research_grade')
-                  if g in ('A','B'):
-                      c[g]+=1;sources[dr['valuation_selection']['ratio_source']]+=1
-              return {'source_validated_research_grades':dict(c),'ratio_sources':dict(sources),'states':dict(states)}
+          def cap_diagnostic(root,scope,financial,quality,market,tasks,active,entries,after):
+              rows=[];f=index(financial['rows'],'code');s=index(after['rows'],'code');old={}
+              d=scope.get('class_archive_date');p=root/'data/v5_official_shareclass_archive'/f'{d}.json'
+              if p.is_file():old=index(json.loads(p.read_text())['rows'],'ISU_SRT_CD')
+              for code in sorted(quality):
+                  if s[code]['dart_verified_research']['state']!='HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION':continue
+                  m=market[code];recent=f[code]['ttm_receipts'][1];ids=[k for k in active if tasks[k]['code']==code and tasks[k]['receipt']==recent]
+                  if len(ids)!=1:continue
+                  tid=ids[0];t=tasks[tid];entry=entries.get(tid)
+                  if not exact_proof(entry,t):continue
+                  r=entry['result'];listed=D(m['MKTCAP'])/D(m['TDD_CLSPRC']);issued=D(r['issued']);distributed=D(r['ending_common_shares']);oldcount=old.get(code,{}).get('LIST_SHRS')
+                  rows.append({'code':code,'name':m['ISU_NM'],'state':'HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION',
+                               'krx_market_cap_div_close_is_integer':listed==listed.to_integral_value(),'krx_equals_dart_issued':listed==issued,
+                               'krx_equals_dart_distributed':listed==distributed,'krx_vs_dart_issued':'GREATER' if listed>issued else 'LESS' if listed<issued else 'SAME',
+                               'krx_equals_earlier_krx_class_archive':bool(oldcount and listed==D(oldcount)),
+                               'krx_class_archive_date':d,'dart_period':t['period'],'dart_year':t['year'],
+                               'corporate_action_verified':False})
+              return rows
 
-          def run_trial(root,out,archive_key,dart_key,public_key,client_factory=Client,fetch=fetch_json,model=None):
-              root=root.resolve();out=out.resolve()
-              require(not out.is_relative_to(root),'AUDIT_OUTPUT_INSIDE_REPOSITORY')
-              scope,metrics,links,holds,hashes=load_sources(root);day=scope['market_date']
+          def run(root,out,key,dart_key,client_factory=Client,model=None):
+              root=root.resolve();out=out.resolve();require(not out.is_relative_to(root),'OUTPUT_INSIDE_REPOSITORY')
+              require(bool(dart_key),'DART_KEY_MISSING')
+              scope,metrics,links,holds,hashes=load_sources(root);day=scope['market_date'];require(day==DAY,'MARKET_SESSION_CHANGED')
               require(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'),'HOLD_FILING_INVENTORY')
-              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD')
-              priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links)
-              financial=evaluate(scope,metrics,links,holds)
-              quality={r['code'] for r in financial['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
-              _,tasks=plan_scope(scope,metrics,links,holds,priority)
-              active,focus=focus_annual_valuation_tasks(root,scope,financial,links,tasks,quality,hashes)
-              # Hard limit: at most 18 share calls, even if future eligible counts grow.
-              require(all(tasks[k]['kind']=='ending' for k in active),'NON_ENDING_FOCUS')
-              key_path=root/CACHE_REL;require(key_path.is_file(),'SAVED_SHARE_CACHE_MISSING')
-              original_hash=file_sha(key_path)
-              original=load_cache(key_path,archive_key);entries=dict(original)
-              model=model or reader(root)
-              audit_date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
-              require(audit_date>=day,'AUDIT_DATE_BEFORE_MARKET_DATE')
-              reviewed,review_state,_=reviewed_bundle(root,day)
-              def replay(e):
-                  return run_stages(scope,metrics,links,holds,market,model,None,reviewed,review_state,e,dict(hashes),available_date=audit_date,root=root)[0]
-              before=replay(entries)
-              counts=Counter();updates=metadata=calls=0;stop='NO_DART_KEY'
-              if dart_key:
-                  with tempfile.TemporaryDirectory(prefix='v5-focus-source-') as td:
-                      client=client_factory(dart_key,18,900,False)
-                      counts,updates,metadata=run_collection(tasks,entries,client,Path(td)/'cache.aes',archive_key,day,
-                          priority_codes=priority,quality_codes=quality,active_task_ids=active)
-                      calls=client.calls;stop=client.stop_reason(counts)
-                      require(calls<=18,'FOCUS_BUDGET_EXCEEDED')
-              after=replay(entries)
-              # FSC is a one-company source qualification trial. Do not call another
-              # DART endpoint after an API stop/error budget signal from share collection.
-              if stop=='API_STOP_SIGNAL':
-                  fsc={'state':'DART_STOP_SIGNAL','dart_company_calls':0,'fsc_calls':0}
-              else:fsc=probe_fsc(root,scope,financial,links,quality,dart_key,public_key,fetch)
-              require(all(file_sha(root/rel)==h for rel,h in hashes.items()) and file_sha(key_path)==original_hash,'SOURCE_CHANGED')
-              require(not after['investment_decisions_authorized'] and after['final_buy_signals']==0,'AUDIT_AUTHORIZATION_FORBIDDEN')
+              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD');priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links)
+              f=evaluate(scope,metrics,links,holds);quality={r['code'] for r in f['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
+              _,tasks=plan_scope(scope,metrics,links,holds,priority);active,_=focus_annual_valuation_tasks(root,scope,f,links,tasks,quality,hashes)
+              p=root/CACHE_REL;require(p.is_file(),'EXISTING_CACHE_MISSING');old_sha=file_sha(p);entries=load_cache(p,key)
+              pending=sorted(k for k in active if not exact_proof(entries.get(k),tasks[k]));require(len(pending)<=CAP,'MORE_UNRESOLVED_THAN_APPROVED_BUDGET')
+              model=model or reader(root);reviewed,rs,_=reviewed_bundle(root,day);available=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
+              snapshot=run_stages(scope,metrics,links,holds,market,model,None,reviewed,rs,entries,dict(hashes),available_date=available,root=root)[0]
+              caprows=cap_diagnostic(root,scope,f,quality,mm,tasks,active,entries,snapshot)
+              client=client_factory(dart_key,CAP,300,False);response_archive={};records=[];reason_counts=Counter();fresh_proofs=0
+              for tid in pending:
+                  t=tasks[tid]
+                  if client.stop or client.calls>=CAP:break
+                  raw=client.get('stockTotqySttus.json',{'corp_code':t['corp_code'],'bsns_year':t['year'],'reprt_code':REPORTS[t['period']]})
+                  r,body=diagnose(raw,t);client.observe(r['state']);reason_counts[r['reason']]+=1
+                  fresh_proofs+=int(r['reason']=='EXACT_COMMON_PROOF_NOW_AVAILABLE')
+                  records.append({'code':t['code'],'name':mm[t['code']]['ISU_NM'],'year':t['year'],'period':t['period'],**r})
+                  if raw and len(raw)<=LIMIT:response_archive[tid]={'state':'DIAGNOSTIC_ONLY_NOT_SHARE_CACHE_PROOF','task':t,'raw_b64':base64.b64encode(raw).decode('ascii'),'diagnostic':r}
+              require(client.calls<=CAP and file_sha(p)==old_sha and all(file_sha(root/rel)==h for rel,h in hashes.items()),'SOURCE_CHANGED_OR_BUDGET_EXCEEDED')
+              require(snapshot['final_buy_signals']==0 and not snapshot['investment_decisions_authorized'],'AUDIT_AUTHORIZATION_FORBIDDEN')
               out.mkdir(parents=True,exist_ok=True)
-              # Keep only new/updated reusable ending proof encrypted for later authorized
-              # reuse; do not expose raw proof or mutate the production cache.
-              delta={k:entries[k] for k in active if k in entries and entries[k]!=original.get(k) and reusable(entries[k],tasks[k])}
-              if delta:save_cache(out/'focused-proof-delta.aes',delta,archive_key)
-              result={'state':'ISOLATED_SOURCE_AUDIT','market_date':day,'audit_date_kst':audit_date,'market_rows':scope['market_rows'],
-                      'quality_candidates':len(quality),'focus_states':focus,'focus_tasks':len(active),
-                      'share_api_calls':calls,'share_evidence_updates':updates,'retry_metadata_updates':metadata,
-                      'share_collection_counts':dict(counts),'share_stop':stop,'encrypted_delta_entries':len(delta),
-                      'before':grade_summary(before),'after':grade_summary(after),'fsc_sample':fsc,
-                      'total_api_calls':calls+fsc.get('dart_company_calls',0)+fsc.get('fsc_calls',0),
-                      'production_data_modified':False,'final_ab_count':0,'final_buy_signals':0,
-                      'investment_decisions_authorized':False,'source_commit':os.environ.get('GITHUB_SHA','')}
-              (out/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-              return result
+              if response_archive:save_cache(out/'diagnostic-original-replies.aes',response_archive,key)
+              result={'state':'FOCUSED_HOLD_ROOT_CAUSE_AUDIT','market_date':day,'market_rows':scope['market_rows'],'quality_candidates':len(quality),
+                      'focus_tasks':len(active),'already_exact_proofs_reused':len(active)-len(pending),'unresolved_tasks':len(pending),
+                      'dart_calls':client.calls,'fsc_calls':0,'reason_counts':dict(reason_counts),'records':records,'cap_mismatch_diagnostics':caprows,
+                      'new_exact_proof_observed_not_persisted':fresh_proofs,'encrypted_original_replies':len(response_archive),
+                      'production_data_modified':False,'verified_research_grades':dict(Counter(r['dart_verified_research']['verified_research_grade'] for r in snapshot['rows'] if r['dart_verified_research'].get('verified_research_grade') in ('A','B'))),
+                      'final_ab_count':0,'final_buy_signals':0,'investment_decisions_authorized':False,'source_commit':os.environ.get('GITHUB_SHA','')}
+              (out/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');return result
 
           if __name__=='__main__':
               try:
-                  result=run_trial(Path.cwd(),Path('/tmp/v5-source-audit'),os.environ.get('KIS_DATA_ARCHIVE_KEY',''),
-                                   os.environ.get('DART_API_KEY',''),os.environ.get('PUBLIC_DATA_API_KEY',''))
-                  print('ISOLATED_SOURCE_AUDIT_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
+                  result=run(Path.cwd(),Path('/tmp/v5-hold-root-cause'),os.environ.get('KIS_DATA_ARCHIVE_KEY',''),os.environ.get('DART_API_KEY',''))
+                  print('FOCUSED_HOLD_AUDIT_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
               except Exception as exc:
-                  # No URL, per-company inputs or credential-bearing exception body.
-                  print('ISOLATED_SOURCE_AUDIT_BLOCKED '+type(exc).__name__,flush=True)
-                  raise SystemExit(1) from None
+                  reason=str(exc);safe=reason if reason.isascii() and reason and all(c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' for c in reason) and len(reason)<=80 else type(exc).__name__
+                  print('FOCUSED_HOLD_AUDIT_BLOCKED '+safe,flush=True);raise SystemExit(1) from None
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: krx-v5-isolated-financial-source-audit
+          name: krx-v5-hold-root-cause-audit
           path: |
-            /tmp/v5-source-audit/summary.json
-            /tmp/v5-source-audit/focused-proof-delta.aes
+            /tmp/v5-hold-root-cause/summary.json
+            /tmp/v5-hold-root-cause/diagnostic-original-replies.aes
           if-no-files-found: error
 
   reuse_source:
