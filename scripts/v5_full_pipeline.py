@@ -1,4 +1,4 @@
-"""One full-scope research pipeline. Existing sources only; no financial API.
+"""One full-scope research pipeline. Existing data plus bounded targeted final-review evidence.
 Public output is aggregate-only. Per-stock snapshots are authenticated and encrypted.
 """
 import argparse, csv, datetime as dt, gzip, json, os, re
@@ -18,6 +18,7 @@ from v5_full_decision import decide, load_reviews
 from v5_full_grade_strategy import evaluate_grade
 from v5_full_performance_briefing import make_snapshot, validate_snapshot, track, briefing, positive
 from v5_full_annual_peer import peer_daily, existing_cohorts, direct_delta, direct_track, cohort_path
+from v5_full_buy_review import evaluate as evaluate_buy_review, validate_summary as validate_buy_review, load_review_cohorts, review_delta, FINAL_COHORT, blocked_review
 
 REL=Path('data/v5_full_research/snapshots')
 MAGIC=b'V5SNAP1\x00'
@@ -566,6 +567,23 @@ def run(root,out,persist=False):
     peer=peer_daily(root,scope,market,snapshot,links,model,key,hashes_)
     for row in snapshot['rows']:
         if row['code'] in peer['rows']:row['annual_peer_price_research']=peer['rows'][row['code']]
+    risk_archive=None
+    status=root/'data/v5_kis_valuation/sessions'/day/'status.json'
+    if archive is not None and p.is_file() and status.is_file():
+        h=file_sha(p);sh=file_sha(status);b=json.loads(status.read_text())
+        if b.get('observation_session')==day and b.get('encrypted_observation_sha256')==h and b.get('state') in ('KIS_BROKER_COLLECTION_COMPLETE','KIS_BROKER_PARTIAL_CHECKPOINT'):
+            hashes_[str(p.relative_to(root))]=h;hashes_[str(status.relative_to(root))]=sh;risk_archive=archive
+    try:
+        review,review_rows=evaluate_buy_review(root,scope,market,snapshot,links,peer,model,risk_archive,key,hashes_,exact_dart_archive,persist,os.environ.get('DART_API_KEY',''))
+        validate_buy_review(review,day,counts['dart_verified_research_grade_counts'])
+    except Exception:
+        # A new review-path fault must not stop the existing research evaluation.
+        # No approvals or invented API-call counts on an unverified path.
+        review,review_rows=blocked_review(snapshot,day)
+        validate_buy_review(review,day,counts['dart_verified_research_grade_counts'])
+    for row in snapshot['rows']:
+        if row['code'] in review_rows:row['final_buy_review']=review_rows[row['code']]
+    snapshot['upstream_sha256']['final_buy_review']=digest(review_rows)
     snapshot['upstream_sha256']['annual_peer_price']=digest(peer)
     snapshot['snapshot_sha256']=digest({k:v for k,v in snapshot.items() if k!='snapshot_sha256'})
     validate_snapshot(snapshot)
@@ -587,9 +605,14 @@ def run(root,out,persist=False):
     strict_inventory=inventory and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error')
     delta=direct_delta(snapshot,cohorts,strict_inventory,peer)
     if delta:cohorts.append(delta)
-    sessions,prices,hist=history(root,day,market,previous+cohorts)
+    review_hashes={};review_cohorts=load_review_cohorts(root,key,read_snapshot,review_hashes)
+    require(all(x['market_date']<=day for x in review_cohorts),'FUTURE_FINAL_REVIEW_COHORT')
+    final_delta=review_delta(snapshot,review_cohorts,review_rows)
+    if final_delta:review_cohorts.append(final_delta)
+    sessions,prices,hist=history(root,day,market,previous+cohorts+review_cohorts)
     performance=track(previous,sessions,prices,day)
     direct_perf=direct_track(cohorts,sessions,prices,day)
+    final_perf=direct_track(review_cohorts,sessions,prices,day)
     counts['annual_peer_daily_price_states']=peer['price_states']
     counts['annual_peer_daily_reference_states']={peer['state']:1}
     counts['annual_peer_daily_filter_counts']=peer.get('peer_filter_counts',{})
@@ -608,12 +631,16 @@ def run(root,out,persist=False):
     report['kis_scope_reconciliation']=kis_reconciliation
     report['dart_direct_research_performance']=direct_perf
     report['annual_peer_reference_summary']={k:v for k,v in peer.items() if k!='rows'}
+    report['final_buy_review']=review
+    report['final_buy_review_performance_counts']=final_perf['horizon_counts']
+    report['financial_api_calls']=review['targeted_event_api_calls']
     if kis_reconciliation['state']=='HOLD_STALE_SCOPE_UNRECONCILED':report['blockers'].append('KIS delayed-scope capture not reconciled; no complete coverage claim')
     report['filing_inventory_complete']=inventory
     report['filing_scanned_through']=links.get('filing_scanned_through')
     if not inventory:report['blockers'].append('Filing inventory incomplete or unknown; saved-receipt research only; no new selection snapshot')
-    require(all(file_sha(root/rel)==h for rel,h in {**hashes_,**hist['source_sha256'],**cohort_hashes}.items()),'SOURCE_CHANGED')
+    require(all(file_sha(root/rel)==h for rel,h in {**hashes_,**hist['source_sha256'],**cohort_hashes,**review_hashes}.items()),'SOURCE_CHANGED')
     if persist and delta:write_snapshot(cohort_path(root,delta),delta,key)
+    if persist and final_delta:write_snapshot(root/FINAL_COHORT/final_delta['snapshot_sha256']/(day+'.aes'),final_delta,key)
     if save:write_snapshot(folder/f'{day}.aes',snapshot,key);report['snapshot_state']='NEW_SNAPSHOT_ENCRYPTED'
     # The first cohort is immutable; subsequent research revisions are separately encrypted.
     if persist and complete and inventory:
