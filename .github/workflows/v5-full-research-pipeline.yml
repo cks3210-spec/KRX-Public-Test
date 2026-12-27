@@ -110,7 +110,7 @@ jobs:
           paths += [p for p in Path('data/v5_official_market_archive').glob('*.csv') if p.stem<=day]
           paths += [p for p in Path('data/v5_stage7_reviewed',day).rglob('*') if p.is_file()]
           paths += [Path('data/v5_full_research/reviews')/(day+'.aes')]
-          paths += [Path('data/v5_full_research/revisions/annual_peer_ref_v1/reference.aes'), Path('data/v5_financial_m/filing_refresh/state.json')]
+          paths += [Path('data/v5_full_research/revisions/annual_peer_ref_v1/reference.aes'), Path('data/v5_financial_m/filing_refresh/state.json'), Path('data/v5_financial_m/annual_financial_index_m.csv')]
           fp=hashlib.sha256(json.dumps({str(p):sha(p) if p.is_file() else None for p in sorted(set(paths))},sort_keys=True).encode()).hexdigest()
           latest=Path('data/v5_full_research/latest_status.json')
           if latest.is_file():
@@ -134,11 +134,13 @@ jobs:
           python scripts/v5_full_grade_strategy.py --self-test
           python scripts/v5_full_performance_briefing.py --self-test
           python scripts/v5_full_decision.py
+          python scripts/v5_full_buy_review.py
           python scripts/v5_full_pipeline.py --self-test
       - name: Evaluate existing matched data only
         if: steps.gate.outputs.ready == 'true'
         env:
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: python scripts/v5_full_pipeline.py --persist --out /tmp/v5-full-pipeline
       - name: Prepare aggregate-only briefing status
         if: steps.gate.outputs.ready == 'true'
@@ -158,6 +160,13 @@ jobs:
           # Explicit allowlist: no individual stock data, prices, ratio values, or research performance values.
           keys=('market_date','scope_sha256','market_rows','scope_counts','evaluation_counts','research_grade_counts','final_ab_count','performance_counts','investment_decisions_authorized','final_buy_signals','state','same_date_complete_kis','stage_counts','snapshot_state','financial_api_calls','blockers','review_state','reviewed_screen_count','reviewed_screen_grade_counts','share_evidence','filing_inventory_complete','filing_scanned_through')
           out={k:s[k] for k in keys}
+          import sys
+          sys.path.insert(0,'scripts')
+          from v5_full_buy_review import validate_summary
+          out['final_buy_review']=validate_summary(s['final_buy_review'],s['market_date'],s['stage_counts']['dart_verified_research_grade_counts'])
+          perf=s['final_buy_review_performance_counts']
+          if not isinstance(perf,dict) or any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in perf.items()):raise ValueError('FINAL_BUY_REVIEW_PERFORMANCE_INVALID')
+          out['final_buy_review_performance_counts']=perf
           counts=s['stage_counts']; reasons=counts['annual_link_diagnostics']; blocked=counts['annual_link_diagnostic_rows']
           if type(blocked) is not int or blocked<0 or blocked!=counts['financial'].get('HOLD_ANNUAL_RECEIPT_EVIDENCE',0):raise ValueError('ANNUAL_DIAGNOSTIC_COUNT_MISMATCH')
           if not isinstance(reasons,dict) or any(not isinstance(k,str) or not k.isascii() or not k.replace('_','').isalnum() or type(v) is not int or not 0<v<=blocked for k,v in reasons.items()) or sum(reasons.values())<blocked:raise ValueError('ANNUAL_DIAGNOSTIC_INVALID')
@@ -416,6 +425,7 @@ jobs:
               require(sum(annual.values())==sum(current.values())==sum(pairs.values())==len(quality),
                       'ENDING_AUDIT_COUNT_MISMATCH')
               counts=summary['stage_counts']
+              require(summary.get('final_buy_review',{}).get('state')=='EVALUATED_REFERENCE_CLOSE_ONLY','FINAL_REVIEW_AUDIT_BLOCKED')
               # Missing new code or unexpected old checkout must fail rather than report zero.
               keys=('financial','annual_link_diagnostics','kis','krx_close_ratio_research','ratio_evidence',
                     'ratio_numeric_matches','dart_verified_research_grade_counts','dart_verified_research_states',
@@ -433,7 +443,9 @@ jobs:
                  'financial_api_calls':0,'production_data_modified':False,
                  'official_krx_ratios_verified':False,'investment_decisions_authorized':False,
                  'final_buy_signals':0,'final_ab_count':0,
-                 'source_commit':os.environ.get('GITHUB_SHA','')
+                 'source_commit':os.environ.get('GITHUB_SHA',''),
+                 'final_buy_review':summary['final_buy_review'],
+                 'final_buy_review_performance_counts':summary['final_buy_review_performance_counts']
               }
               out.parent.mkdir(parents=True,exist_ok=True)
               out.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
