@@ -3,7 +3,7 @@ name: KRX v5 Full Market Research Pipeline
   workflow_dispatch:
     inputs:
       mode:
-        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = replay captured total-only evidence without API calls; reuse-source = import verified proof and replay; evaluate = existing production path'
+        description: 'self-test = synthetic; audit-saved = saved evidence; audit-source = verify and conditionally apply annual-only research fallback; reuse-source = import verified proof and replay; evaluate = existing production path'
         type: choice
         options: [self-test, audit-saved, audit-source, reuse-source, evaluate]
         default: self-test
@@ -460,21 +460,20 @@ jobs:
   audit_source:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'audit-source' }}
     permissions:
-      contents: read
+      contents: write
       actions: read
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Install existing readers
         run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
-      - name: Reuse captured seven original replies from run 52082026844
+      - name: Reuse the seven authenticated original replies from run 52082026844
         uses: actions/download-artifact@v4
         with:
           name: krx-v5-hold-root-cause-audit
@@ -482,159 +481,211 @@ jobs:
           github-token: ${{ github.token }}
           repository: cks3210-spec/KRX-Public-Test
           path: /tmp/v5-hold-replies
-      - name: Trial annual common and interim total continuity with existing KRX and DART sources
+      - name: Record actual baseline with original programs
         env:
           KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           set -euo pipefail
-          trap 'rc=$?; trap - EXIT; git diff --quiet --exit-code && test -z "$(git status --porcelain --untracked-files=all)" || exit 1; exit "$rc"' EXIT
-          python - <<'PY'
-          """Isolated proposed continuity rule for annual valuation, not quarterly class proof.
-          Replays the seven previously captured responses; zero financial API requests.
-          Never substitutes total shares for common shares to compute EPS or BPS.
+          test -z "$(git status --porcelain --untracked-files=all)"
+          cat > /tmp/v5-annual-fallback-replay.py <<'PY'
+          """Actual stored-data gate for the manually requested application.
+          No financial API, no historical snapshot changes. Only a validated cache delta.
           """
-          import base64,datetime as dt,json,os,re,sys
+          import base64,datetime as dt,hashlib,json,os,sys
           from collections import Counter
-          from decimal import Decimal as D
           from pathlib import Path
           sys.path.insert(0,'scripts')
-          from v5_evaluation_scope import index,require,file_sha
+          from v5_evaluation_scope import require,index,file_sha,digest
           from v5_full_financial_evaluation import load_sources,evaluate,csv_rows
-          from v5_full_share_evidence import CACHE_REL,load_cache,plan_scope,priority_research_codes,focus_annual_valuation_tasks
-          from v5_full_ratio_evidence import share_result,period_end
-          from v5_full_grade_strategy import research_score
-          from v5_full_pipeline import (run_stages,reader,reviewed_bundle,exact_dart_archive, direct_annual_eps,
-              direct_owner_equity,annual_basis_review,select_annual_valuation)
-          DAY='20261223';RUN=52082026844;COMMIT='150ef5807247da6a499a2d38add64753251b5e33'
-          EXACT='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
+          from v5_full_share_evidence import CACHE_REL,plan_scope,priority_research_codes,focus_annual_valuation_tasks,load_cache,save_cache,reusable,ending
+          from v5_full_pipeline import run_stages,reader,reviewed_bundle
+          ROOT=Path.cwd();OUT=Path('/tmp/v5-annual-fallback-application');ART=Path('/tmp/v5-hold-replies')
+          DAY='20261223';SOURCE_RUN=52082026844;SOURCE_COMMIT='150ef5807247da6a499a2d38add64753251b5e33'
 
-          # Distinct receipt-total evidence, never labeled as a common-share row.
-          def total_only(data,task):
-              if not isinstance(data,dict) or data.get('status')!='000':return None,'HOLD_API_STATUS'
-              rows=data.get('list');day=period_end(task).isoformat()
-              if not isinstance(rows,list) or len(rows)!=2 or any(not isinstance(r,dict) for r in rows):return None,'HOLD_TOTAL_ONLY_STRUCTURE'
-              if any(r.get('corp_code')!=task['corp_code'] or r.get('rcept_no')!=task['receipt'] or r.get('stlm_dt')!=day for r in rows):return None,'HOLD_REPORT_IDENTITY_OR_PERIOD'
-              by={re.sub(r'\s+','',str(r.get('se',''))):r for r in rows}
-              if set(by)!={'합계','비고'}:return None,'HOLD_TOTAL_ONLY_STRUCTURE'
-              # Never ignore a substantive note or interpret a class's absence as proof.
-              meta={'rcept_no','corp_code','corp_cls','corp_name','stlm_dt','se'}
-              benign={'','-','–','—','0','해당사항없음','해당없음','해당사항없습니다','변동없음','없음','해당사항없음.'}
-              note=[k for k,v in by['비고'].items() if k not in meta and v is not None and re.sub(r'\s+','',str(v)) not in benign]
-              if note:return None,'HOLD_SUBSTANTIVE_NOTE_REVIEW'
-              def cell(v):
-                  if v is None or (isinstance(v,str) and v.strip() in ('','-','–','—')):return None,True
-                  if isinstance(v,bool):return None,False
-                  z=str(v).strip()
-                  if not re.fullmatch(r'(?:[0-9]{1,18}|[0-9]{1,3}(?:,[0-9]{3}){1,5})',z):return None,False
-                  return int(z.replace(',','')),True
-              vals=[cell(by['합계'].get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')]
-              if not all(ok for _,ok in vals):return None,'HOLD_TOTAL_NONNUMERIC'
-              i,t,d=(v for v,_ in vals)
-              if i is None or d is None:return None,'HOLD_TOTAL_NUMBERS_NOT_REPORTED'
-              if t is None:t=i-d
-              if not (i>=d>0 and t>=0 and i==t+d):return None,'HOLD_TOTAL_ARITHMETIC'
-              return {'state':'RECEIPT_TOTAL_ONLY_NOT_COMMON_PROOF','total_issued':i,'total_treasury':t,'total_distributed':d,'receipt':task['receipt'],'period_end':day},'TOTAL_ARITHMETIC_OK'
+          def report(snapshot,mm):
+              result={}
+              for row in snapshot['rows']:
+                  r=row['dart_verified_research'];g=r.get('verified_research_grade')
+                  if g in ('A','B'):result[row['code']]={'code':row['code'],'name':mm[row['code']]['ISU_NM'],'grade':g,'state':r['state'],'ratio_source':r['valuation_selection']['ratio_source'],'sector_state':row['sector_state'],'buy_signal':False}
+              return result
 
-          def source_input(code,receipt,metrics,links):
-              hits=[x for k,x in links['inputs'].items() if k.split(':')[0]==code and x.get('receipt')==receipt and x.get('fs_div')=='CFS' and x.get('corp_code')==metrics.get('corp_code') and links['decisions'].get(k,{}).get('receipt')==receipt and not str(links['decisions'][k].get('result','')).startswith('HOLD_')]
-              return hits[0] if len(hits)==1 else None
-
-          def continuity(total,annual_share,m,cls,archive_day,market_day):
-              if not annual_share or annual_share.get('state')!='ENDING_COMMON_SHARE_CANDIDATE' or annual_share.get('capital_structure_state')!=EXACT:return 'HOLD_ANNUAL_COMMON_PROOF'
-              i,t,e=(annual_share.get(k) for k in ('issued','treasury','ending_common_shares'))
-              if not (all(type(x) is int for x in (i,t,e)) and i>=e>0 and t>=0 and i==t+e):return 'HOLD_ANNUAL_COMMON_ARITHMETIC'
-              if total['total_issued']!=i:return 'HOLD_ANNUAL_VS_INTERIM_TOTAL_CHANGED'
-              if not (cls and cls.get('market')==m['MARKET'] and cls.get('KIND_STKCERT_TP_NM')=='보통주' and cls.get('SECUGRP_NM')=='주권' and cls.get('market_cap_comparison_state')=='KRX_OFFICIAL_COMMON_AND_CLASS_SPECIFIC_CAP_MATCHED' and total['period_end'].replace('-','')<=archive_day<=market_day):return 'HOLD_KRX_CLASS_ARCHIVE_EVIDENCE'
-              try:prior=D(cls['LIST_SHRS']);close=D(m['TDD_CLSPRC']);cap=D(m['MKTCAP'])
-              except Exception:return 'HOLD_KRX_SHARE_NUMERIC'
-              if not (all(x.is_finite() and x>0 for x in (prior,cap,close)) and prior==D(i) and close*D(i)==cap):return 'HOLD_KRX_LISTED_SHARE_COUNT_CONFLICT'
-              return 'ANNUAL_COMMON_INTERIM_TOTAL_KRX_COUNTS_AGREE_RESEARCH_ONLY'
-
-          def trial_one(root,scope,financial,metric,links,market,cls,archive_day,task,data,tasks,entries,hashes,official,model):
-              out={'code':task['code'],'name':market['ISU_NM'],'state':'HOLD_QUALITY','grade':None,'interim_common_class_verified':False,'corporate_actions_verified':False,'buy_signal':False}
-              code=task['code'];day=scope['market_date']
-              def hold(reason):out['state']=reason;return out
-              if financial.get('state')!='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY' or financial.get('financial_evidence_state')!='ANNUAL_AND_TTM_LINKED_RESEARCH_ONLY':return out
-              total,ts=total_only(data,task);out['total_state']=ts
-              if total is None:
-                  # Record only coarse diagnostics; never expose note narratives or quantities.
-                  if isinstance(data,dict) and isinstance(data.get('list'),list):
-                      items=[v for v in data['list'] if isinstance(v,dict)]
-                      note=next((v for v in items if re.sub(r'\s+','',str(v.get('se','')))=='비고'),{})
-                      meta={'rcept_no','corp_code','corp_cls','corp_name','stlm_dt','se'}
-                      text=' '.join(str(v)[:2000] for k,v in note.items() if k not in meta and v is not None)
-                      text=re.sub(r'\s+','',text)
-                      out['note_hints']=[label for label,terms in [('DISCLOSURE_OMITTED',('기재생략','공시생략','생략')),('NO_CHANGE',('변동없','변경없')),('COMMON',('보통주',)),('PREFERRED',('우선주',)),('CAPITAL_ACTION',('증자','감자','전환','소각','주식분할','주식병합')),('NOT_APPLICABLE',('해당사항없','해당없'))] if any(term in text for term in terms)]
-                      row=next((v for v in items if re.sub(r'\s+','',str(v.get('se','')))=='합계'),{})
-                      out['total_cell_presence']={k:bool(str(row.get(k) or '').strip() not in ('','-','–','—')) for k in ('istc_totqy','tesstk_co','distb_stock_co')}
-                  return hold(ts)
-              rec=financial.get('ttm_receipts',[])
-              if len(rec)!=3 or rec[0]!=financial.get('annual_receipt') or rec[1]!=task['receipt']:return hold('HOLD_TTM_RECEIPT_LINK')
-              a,cur,prior=[source_input(code,x,metric,links) for x in rec]
-              if not a or not cur or not prior:return hold('HOLD_FINANCIAL_INPUT_LINK')
-              if not (a.get('period')=='annual' and a.get('year')==int(day[:4])-1 and a.get('amount_basis')=='ANNUAL' and cur.get('year')==a['year']+1 and prior.get('year')==a['year'] and cur.get('period')==prior.get('period')==task['period'] and cur.get('amount_basis')=='CUMULATIVE_INTERIM_IS_CIS'):return hold('HOLD_FINANCIAL_BASIS')
-              _,ar=share_result(tasks,entries,code,a['receipt'],'ending');cs=continuity(total,ar,market,cls,archive_day,day);out['continuity_state']=cs
-              if cs!='ANNUAL_COMMON_INTERIM_TOTAL_KRX_COUNTS_AGREE_RESEARCH_ONLY':return hold(cs)
-              annual_raw=exact_dart_archive(root,a,day,hashes);cur_raw=exact_dart_archive(root,cur,day,hashes)
-              if annual_raw is None or cur_raw is None:return hold('HOLD_RAW_ARCHIVE_INTEGRITY')
-              eps,es=direct_annual_eps(annual_raw);annual_eq=direct_owner_equity(annual_raw);cur_eq=direct_owner_equity(cur_raw)
-              if eps is None or eps<=0 or annual_eq is None or annual_eq<=0 or cur_eq is None or cur_eq<=0 or cur_eq!=D(str(cur['accounts']['equity'])):return hold('HOLD_RAW_EPS_OR_OWNER_EQUITY')
-              close=D(market['TDD_CLSPRC']);cap=D(market['MKTCAP']);abr=annual_basis_review(close,cap,a,annual_raw,ar)
-              if abr['state']!='ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY':return hold(abr['state'])
-              # Only the explicitly verified ANNUAL common-share denominator is used.
-              bps=annual_eq/D(ar['ending_common_shares']);selected=select_annual_valuation(day,market,a['year'],eps,bps,official,model)
-              if selected['state'] not in ('CALCULATED_ANNUAL_RATIOS','OFFICIAL_ANNUAL_RATIOS_RECONCILED'):return hold(selected['state'])
-              out['ratio_source']=selected['ratio_source'];ac=a['accounts'];ttm=links['strict_ttm'].get(code,{})
-              if ttm.get('receipts')!=rec or D(str(ttm.get('ttm_profit')))!=D(str(metric.get('ttm_owner_profit_krw'))):return hold('HOLD_TTM_SCORE_LINK')
-              score,state=research_score(cap,ac['profit'],ttm['ttm_profit'],ac['equity'],ac['previous_equity'],ac['assets'],ac['liabilities'])
-              if score is None:return hold(state)
-              pe,pb=D(selected['screen_per']),D(selected['screen_pbr']);v=25 if pe<=12 and pb<=D('1.5') else 15 if pe<=20 and pb<=3 else 0
-              if not v:return hold('BELOW_DART_VALUATION_SCREEN')
-              points=sum(score['score_parts'][k] for k in ('roe','owner_equity_leverage','ttm_vs_annual'))+v
-              g='A' if points>=85 else 'B' if points>=65 else None
-              if not g:return hold('BELOW_DART_RESEARCH_B')
-              out.update(state='ALTERNATIVE_ANNUAL_RESEARCH_GRADE_TRIAL_ONLY',grade=g,ratio_basis='ANNUAL_COMMON_SHARE_PROOF',quarter_bps_calculated=False,final_grade=None,price_state='HOLD_INDEPENDENT_FAIR_PRICE_REVIEW')
-              return out
-
-          def run(root,artifact,out,key,model=None):
-              root=root.resolve();artifact=artifact.resolve();out=out.resolve();require(not artifact.is_relative_to(root) and not out.is_relative_to(root),'TEMP_PATH_INSIDE_REPOSITORY')
-              s=json.loads((artifact/'summary.json').read_text());require(s.get('state')=='FOCUSED_HOLD_ROOT_CAUSE_AUDIT' and s.get('source_commit')==COMMIT and s.get('market_date')==DAY and s.get('reason_counts')=={'NO_EXACT_COMMON_CLASS_LABEL':7} and s.get('encrypted_original_replies')==7 and s.get('production_data_modified') is False,'HOLD_AUDIT_ARTIFACT_MISMATCH')
-              enc=artifact/'diagnostic-original-replies.aes';require(enc.is_file(),'MISSING_DIAGNOSTIC_REPLIES');frozen=load_cache(enc,key);require(len(frozen)==7,'DIAGNOSTIC_COUNT_MISMATCH')
+          def safe_replay(root,mode,key):
               scope,metrics,links,holds,hashes=load_sources(root);day=scope['market_date'];require(day==DAY,'MARKET_SESSION_CHANGED')
               require(links.get('filing_inventory_complete') is True and links.get('filing_scanned_through')==day and not links.get('filing_refresh_error'),'HOLD_FILING_INVENTORY')
-              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD');met=index(metrics,'code');priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links);financial=evaluate(scope,metrics,links,holds);fi=index(financial['rows'],'code');quality={r['code'] for r in financial['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
-              _,tasks=plan_scope(scope,metrics,links,holds,priority);active,_=focus_annual_valuation_tasks(root,scope,financial,links,tasks,quality,hashes);require(set(frozen)<=set(active),'DIAGNOSTIC_TASK_SCOPE_CHANGED')
-              cp=root/CACHE_REL;require(cp.is_file(),'MISSING_PRODUCTION_CACHE');cache_sha=file_sha(cp);entries=load_cache(cp,key)
-              archive_day=scope['class_archive_date'];classes=index(json.loads((root/'data/v5_official_shareclass_archive'/f'{archive_day}.json').read_text())['rows'],'ISU_SRT_CD')
-              model=model or reader(root);reviewed,review_state,_=reviewed_bundle(root,day);official=index(reviewed,'code') if review_state=='REVIEWED_INPUT_ASSERTIONS_ACCEPTED_RESEARCH_ONLY' else {}
-              availability=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d');before=run_stages(scope,metrics,links,holds,market,model,None,reviewed,review_state,entries,dict(hashes),available_date=availability,root=root)[0]
-              baseline=[{'code':r['code'],'name':mm[r['code']]['ISU_NM'],'grade':r['dart_verified_research']['verified_research_grade']} for r in before['rows'] if r['dart_verified_research'].get('verified_research_grade') in ('A','B')]
-              existing={r['code'] for r in baseline};output=[]
+              market=csv_rows(root/'data/latest.csv');mm=index(market,'ISU_CD');priority=priority_research_codes(scope,[{**m,'_priority_market_cap':mm[m['code']]['MKTCAP']} for m in metrics],links);financial=evaluate(scope,metrics,links,holds);quality={r['code'] for r in financial['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority
+              _,tasks=plan_scope(scope,metrics,links,holds,priority);active,_=focus_annual_valuation_tasks(root,scope,financial,links,tasks,quality,hashes)
+              p=root/CACHE_REL;require(p.is_file(),'CACHE_MISSING');ch=file_sha(p);entries=load_cache(p,key)
+              model=reader(root);reviewed,rs,_=reviewed_bundle(root,day);date=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y%m%d')
+              def replay(e):return run_stages(scope,metrics,links,holds,market,model,None,reviewed,rs,e,dict(hashes),available_date=date,root=root)
+              def stable_rows(s):return digest([{k:v for k,v in r.items() if k!='dart_verified_research'} for r in s['rows']])
+              def raw_grade_hashes(s):return {r['code']:digest(r['dart_verified_research']) for r in s['rows'] if r['dart_verified_research'].get('verified_research_grade') in ('A','B')}
+              OUT.mkdir(parents=True,exist_ok=True)
+              if mode=='baseline':
+                  before,share,counts=replay(entries);require(before['final_buy_signals']==0 and not before['investment_decisions_authorized'],'BASELINE_AUTHORIZATION')
+                  b={'cache_sha':ch,'source_hashes':hashes,'stable_rows_sha':stable_rows(before),'grade_hashes':raw_grade_hashes(before),'candidates':report(before,mm),'cached_positive_evidence_tasks':share['cached_positive_evidence_tasks']}
+                  require({k:v['grade'] for k,v in b['candidates'].items()}=={'037460':'B'},'EXPECTED_BASELINE_CHANGED')
+                  (OUT/'baseline.json').write_text(json.dumps(b,ensure_ascii=False));print('ACTUAL_BASELINE_RESEARCH_B_CONFIRMED');return
+              from v5_full_share_evidence import interim_not_reported,INTERIM_OMITTED
+              b=json.loads((OUT/'baseline.json').read_text());require(b['cache_sha']==ch and b['source_hashes']==hashes,'BASELINE_SOURCE_CHANGED')
+              summary=json.loads((ART/'summary.json').read_text());require(summary.get('state')=='FOCUSED_HOLD_ROOT_CAUSE_AUDIT' and summary.get('source_commit')==SOURCE_COMMIT and summary.get('market_date')==day and summary.get('reason_counts')=={'NO_EXACT_COMMON_CLASS_LABEL':7} and summary.get('encrypted_original_replies')==7 and summary.get('production_data_modified') is False,'DIAGNOSTIC_IDENTITY')
+              frozen=load_cache(ART/'diagnostic-original-replies.aes',key);require(len(frozen)==7 and set(frozen)<=set(active),'DIAGNOSTIC_SCOPE_CHANGED')
+              merged=dict(entries);marker_codes=set();marker_counts=Counter()
               for tid,v in sorted(frozen.items()):
                   t=tasks[tid];require(v.get('task')==t and t['kind']=='ending' and t['period']=='q3' and v.get('state')=='DIAGNOSTIC_ONLY_NOT_SHARE_CACHE_PROOF' and v.get('diagnostic',{}).get('reason')=='NO_EXACT_COMMON_CLASS_LABEL','DIAGNOSTIC_TASK_IDENTITY')
+                  if reusable(entries.get(tid),t):marker_counts['PRESERVED_EXISTING_POSITIVE_PROOF']+=1;continue
                   raw=base64.b64decode(v['raw_b64'],validate=True);require(len(raw)<=1024*1024,'RESPONSE_SIZE')
-                  require(t['code'] not in existing,'EXISTING_GRADE_MUST_NOT_CHANGE')
-                  output.append(trial_one(root,scope,fi[t['code']],met[t['code']],links,mm[t['code']],classes.get(t['code']),archive_day,t,json.loads(raw),tasks,entries,hashes,official.get(t['code']),model))
-              require(len(output)==7 and len({r['code'] for r in output})==7,'DUPLICATE_TRIAL_CODE')
-              require(all(file_sha(root/rel)==h for rel,h in hashes.items()) and file_sha(cp)==cache_sha,'PRODUCTION_SOURCE_CHANGED')
-              require(before['final_buy_signals']==0 and not before['investment_decisions_authorized'],'FINAL_AUTHORIZATION_FORBIDDEN')
-              result={'state':'ALTERNATIVE_CONTINUITY_RESEARCH_TRIAL','source_run':RUN,'market_date':day,'available_date_kst':availability,'market_rows':scope['market_rows'],'quality_candidates':len(quality),'baseline_research_candidates':baseline,'trial_records':output,
-                      'trial_grade_counts':dict(Counter(r['grade'] for r in output if r['grade'])),'trial_state_counts':dict(Counter(r['state'] for r in output)),'financial_api_calls':0,'production_data_modified':False,'final_ab_count':0,'final_buy_signals':0,'investment_decisions_authorized':False,'interim_common_class_attestation_relaxed':False}
-              out.mkdir(parents=True,exist_ok=True);(out/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');return result
+                  r=ending(json.loads(raw),t['corp_code'],t['receipt'],t['year'],t['period']);r['response_sha256']=hashlib.sha256(raw).hexdigest();mark={'task':t,'result':r}
+                  if not interim_not_reported(mark,t):marker_counts['HOLD_PARSER_OR_NOTE_REVIEW']+=1;continue
+                  merged[tid]=mark;marker_codes.add(t['code']);marker_counts['RECEIPT_BOUND_NOT_REPORTED_MARKER']+=1
+              after,share,counts=replay(merged);candidates=report(after,mm);added=set(candidates)-set(b['candidates']);old_hashes=raw_grade_hashes(after)
+              require(stable_rows(after)==b['stable_rows_sha'] and all(old_hashes.get(k)==v for k,v in b['grade_hashes'].items()),'EXISTING_RESEARCH_OR_STRATEGY_REGRESSION')
+              require(share['cached_positive_evidence_tasks']==b['cached_positive_evidence_tasks'],'POSITIVE_EVIDENCE_COUNT_CHANGED')
+              require(added<=marker_codes and all(candidates[k]['state']=='DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED' for k in added),'NEW_GRADE_OUTSIDE_APPROVED_SCOPE')
+              ar=index(after['rows'],'code');require(all(ar[k]['dart_verified_research'].get('interim_common_class_verified') is False and 'interim_bps' not in ar[k]['dart_verified_research'] and not ar[k]['dart_verified_research']['buy_signal'] for k in added),'ANNUAL_ONLY_CONTRACT_VIOLATION')
+              require(after['final_buy_signals']==0 and not after['investment_decisions_authorized'] and all(r['final_grade'] is None for r in after['rows']),'FINAL_AUTHORIZATION_FORBIDDEN')
+              require(all(file_sha(root/rel)==h for rel,h in hashes.items()) and file_sha(p)==ch,'SOURCE_CHANGED_DURING_REPLAY')
+              # Do not push a new code path if it cannot validate any actual additional stock.
+              result={'state':'ANNUAL_FALLBACK_ACTUAL_GATE','market_date':day,'source_run':SOURCE_RUN,'marker_counts':dict(marker_counts),'before_candidates':list(b['candidates'].values()),'after_candidates':list(candidates.values()),'new_annual_only_candidates':len(added),'research_grade_counts':dict(Counter(x['grade'] for x in candidates.values())),
+                      'remaining_quality_holds':[{'code':k,'name':mm[k]['ISU_NM'],'state':ar[k]['dart_verified_research']['state']} for k in sorted(quality-set(candidates))],
+                      'existing_normal_results_unchanged':True,'financial_api_calls':0,'final_ab_count':0,'final_buy_signals':0,'investment_decisions_authorized':False,'historical_snapshots_changed':False,'ready_to_apply':bool(added and marker_codes)}
+              (OUT/'summary.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n');print('ANNUAL_FALLBACK_GATE_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
+              require(result['ready_to_apply'],'ACTUAL_FALLBACK_GATE_NOT_PASSED')
+              save_cache(p,merged,key);require(load_cache(p,key)==merged,'CACHE_WRITE_RECHECK_FAILED')
+
           if __name__=='__main__':
-              try:
-                  result=run(Path.cwd(),Path('/tmp/v5-hold-replies'),Path('/tmp/v5-total-trial'),os.environ.get('KIS_DATA_ARCHIVE_KEY',''))
-                  print('TOTAL_CONTINUITY_TRIAL_RESULT '+json.dumps(result,ensure_ascii=False),flush=True)
+              try:safe_replay(ROOT,sys.argv[1],os.environ.get('KIS_DATA_ARCHIVE_KEY',''))
               except Exception as exc:
                   msg=str(exc);safe=msg if msg.isascii() and msg and all(c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' for c in msg) and len(msg)<=80 else type(exc).__name__
-                  print('TOTAL_CONTINUITY_TRIAL_BLOCKED '+safe,flush=True);raise SystemExit(1) from None
+                  print('ANNUAL_FALLBACK_GATE_BLOCKED '+safe,flush=True);raise SystemExit(1) from None
           PY
+          python /tmp/v5-annual-fallback-replay.py baseline
+      - name: Patch only the known original source blobs and run existing self tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          HERE=Path(__file__).parent
+          expected={'v5_full_share_evidence.py':'c49884da35e3580c0fb83eccf90c3bed51e8e470','v5_full_pipeline.py':'13de057e561fd6d9ea674d30ecb08f917530cebd'}
+          def replace(s,a,b):
+              assert s.count(a)==1, ('patch_anchor_missing_or_duplicate',a[:80]);return s.replace(a,b,1)
+          def shares(s):
+              s=replace(s,'def ending(data,corp,rc,year,period):', '''INTERIM_OMITTED='HOLD_INTERIM_SHARE_NUMBERS_NOT_REPORTED'
+
+          def omitted_interim(rows,corp,rc,year,period):
+              # An immutable receipt with blank total and note is an availability marker,
+              # never common-share evidence and never zero shares.
+              if period not in ('q1','half','q3') or len(rows)!=2:return None
+              day=year+'-'+{'q1':'03-31','half':'06-30','q3':'09-30'}[period]
+              if any(x.get('corp_code')!=corp or x.get('rcept_no')!=rc or x.get('stlm_dt')!=day for x in rows):return None
+              by={re.sub(r'\\s+','',str(x.get('se',''))):x for x in rows}
+              if set(by)!={'합계','비고'}:return None
+              blank=lambda v:v is None or (isinstance(v,str) and v.strip() in ('','-','–','—'))
+              if not all(blank(by['합계'].get(k)) for k in ('istc_totqy','tesstk_co','distb_stock_co')):return None
+              meta={'rcept_no','corp_code','corp_cls','corp_name','stlm_dt','se'}
+              benign={'','-','–','—','0','해당사항없음','해당없음','해당사항없습니다','변동없음','없음','해당사항없음.'}
+              if any(v is not None and re.sub(r'\\s+','',str(v)) not in benign for k,v in by['비고'].items() if k not in meta):return None
+              # Other numeric/text total fields, if present, may be material; reject
+              # rather than interpret them as no capital changes.
+              if any(not blank(v) and str(v).strip() not in ('0','0.0') for k,v in by['합계'].items() if k not in meta and k!='isu_stock_totqy'):return None
+              return {'state':INTERIM_OMITTED,'receipt':rc,'equity_date':day,'source':'stockTotqySttus','ending_proof_version':ENDING_PROOF_VERSION,'not_common_share_proof':True}
+
+          def interim_not_reported(entry,task):
+              if not isinstance(entry,dict) or entry.get('task')!=task or task.get('kind')!='ending' or task.get('period') not in ('q1','half','q3'):return False
+              r=entry.get('result',{});day=task['year']+'-'+{'q1':'03-31','half':'06-30','q3':'09-30'}[task['period']]
+              return (r.get('state')==INTERIM_OMITTED and r.get('receipt')==task.get('receipt') and r.get('equity_date')==day and r.get('source')=='stockTotqySttus' and r.get('not_common_share_proof') is True and r.get('ending_proof_version')==ENDING_PROOF_VERSION and re.fullmatch(r'[0-9a-f]{64}',str(r.get('response_sha256',''))) is not None and not any(k in r for k in ('issued','treasury','ending_common_shares','capital_structure_state')))
+
+          def ending(data,corp,rc,year,period):''')
+              s=replace(s,"    if len(candidates)!=1:return {'state':'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS'}", "    if len(candidates)!=1:\n        omitted=omitted_interim(rows,corp,rc,year,period) if not candidates else None\n        return omitted or {'state':'HOLD_RECEIPT_OR_COMMON_CLASS_AMBIGUOUS'}")
+              s=replace(s,"        try:return ending(json.loads(raw),task['corp_code'],task['receipt'],task['year'],task['period']) if raw else {'state':'HOLD_REQUEST_FAILED'}", "        try:\n            result=ending(json.loads(raw),task['corp_code'],task['receipt'],task['year'],task['period']) if raw else {'state':'HOLD_REQUEST_FAILED'}\n            if result['state']==INTERIM_OMITTED:result['response_sha256']=hashlib.sha256(raw).hexdigest()\n            return result")
+              s=replace(s,"        old=entries.get(tid);old_ok=reusable(old,task)","        old=entries.get(tid);old_ok=reusable(old,task)\n        if interim_not_reported(old,task):counts['CACHE_REUSED_INTERIM_NOT_REPORTED']+=1;continue")
+              s=replace(s,"        if reusable(entry,task):\n            entries[tid]=entry;changed+=1;save_cache(path,entries,key)\n        elif day and client.calls>before:","        if reusable(entry,task):\n            entries[tid]=entry;changed+=1;save_cache(path,entries,key)\n        elif interim_not_reported(entry,task):\n            entries[tid]=entry;metadata+=1;save_cache(path,entries,key)\n        elif day and client.calls>before:")
+              return s
+
+          def pipeline(s):
+              s=replace(s,'from v5_full_share_evidence import plan_scope, load_cache, reusable, cooldown, CACHE_REL','from v5_full_share_evidence import plan_scope, load_cache, reusable, cooldown, CACHE_REL, interim_not_reported')
+              s=replace(s,"        counts.update({'planned_tasks':len(ids),'cached_tasks':n,'pending_tasks':len(ids)-n,", "        omitted=sum(interim_not_reported(entries.get(t),tasks[t]) for t in ids)\n        counts.update({'planned_tasks':len(ids),'cached_tasks':n,'pending_tasks':len(ids)-n-omitted,'cached_interim_numbers_not_reported_tasks':omitted,")
+              s=replace(s,'def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes,official_rows=None,model=None):', '''def annual_omitted_interim_continuity(root,scope,m,annual_share,interim_task,hashes):
+              """Annual valuation research only. This is not a quarterly share-class
+              or corporate-action attestation, and does not calculate interim BPS."""
+              from decimal import Decimal as D
+              if not root or not isinstance(annual_share,dict) or annual_share.get('state')!='ENDING_COMMON_SHARE_CANDIDATE' or annual_share.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY':return False
+              i,t,e=(annual_share.get(k) for k in ('issued','treasury','ending_common_shares'))
+              if not (all(type(x) is int for x in (i,t,e)) and i>=e>0 and t>=0 and i==t+e):return False
+              from v5_full_ratio_evidence import period_end
+              d=scope.get('class_archive_date');day=scope['market_date']
+              if not isinstance(d,str) or not period_end(interim_task).strftime('%Y%m%d')<=d<=day:return False
+              rel=f'data/v5_official_shareclass_archive/{d}.json';p=root/rel
+              try:
+                  if not p.is_file() or hashes.get(rel)!=file_sha(p):return False
+                  a=json.loads(p.read_text());cl=index(a['rows'],'ISU_SRT_CD').get(m['ISU_CD'])
+                  if a.get('market_date')!=d or a.get('row_count')!=len(a['rows']) or not cl or cl.get('market')!=m['MARKET'] or cl.get('KIND_STKCERT_TP_NM')!='보통주' or cl.get('SECUGRP_NM')!='주권' or cl.get('market_cap_comparison_state')!='KRX_OFFICIAL_COMMON_AND_CLASS_SPECIFIC_CAP_MATCHED':return False
+                  close=positive(m.get('TDD_CLSPRC'));cap=positive(m.get('MKTCAP'));listed=positive(cl.get('LIST_SHRS'))
+                  return None not in (close,cap,listed) and listed==D(i) and close*D(i)==cap
+              except (ValueError,KeyError,TypeError,OSError):return False
+
+
+          def dart_verified_research(root,scope,financial,grade,market,metrics,links,holds,entries,archive,source_hashes,official_rows=None,model=None):''')
+              a="""        r['state']='HOLD_COMMON_TOTAL_SHARE_PROOF'
+                  if not et or not er or er.get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' or er.get('equity_date')!=period_end(et).isoformat():bps_states[r['state']]+=1;continue
+                  issued,treasury,end=(er.get(k) for k in ('issued','treasury','ending_common_shares'))
+                  if not (all(type(x) is int for x in (issued,treasury,end)) and issued>=end>0 and treasury>=0 and issued-treasury==end):bps_states[r['state']]+=1;continue
+          """
+              b="""        r['state']='HOLD_COMMON_TOTAL_SHARE_PROOF'
+                  alternative=False
+                  if et and er and er.get('capital_structure_state')=='RECEIPT_TOTAL_EQUALS_COMMON_ONLY' and er.get('equity_date')==period_end(et).isoformat():
+                      issued,treasury,end=(er.get(k) for k in ('issued','treasury','ending_common_shares'))
+                      if not (all(type(x) is int for x in (issued,treasury,end)) and issued>=end>0 and treasury>=0 and issued-treasury==end):bps_states[r['state']]+=1;continue
+                  elif et and er is None:
+                      ident=':'.join(et[k] for k in ('code','corp_code','fs_div','receipt','kind'))
+                      if not interim_not_reported(entries.get(ident),et):bps_states[r['state']]+=1;continue
+                      r['state']='HOLD_ANNUAL_KRX_CONTINUITY_WITH_INTERIM_UNREPORTED'
+                      if not annual_omitted_interim_continuity(root,scope,mr[code],ar0,et,source_hashes):bps_states[r['state']]+=1;continue
+                      alternative=True;issued=ar0['issued'];treasury=end=None
+                      r.update(interim_share_state='INTERIM_NUMBERS_NOT_REPORTED',interim_common_class_verified=False,corporate_actions_verified=False)
+                  else:bps_states[r['state']]+=1;continue
+          """
+              s=replace(s,a,b)
+              s=replace(s,"        interim_bps=equity/D(end)\n        r.update(interim_bps=str(interim_bps),interim_pbr_at_krx_close=str(close/interim_bps),\n                 interim_bps_receipt=cur['receipt'],interim_bps_asof=er['equity_date'],\n                 interim_share_basis='PERIOD_END_COMMON_ISSUED_MINUS_TREASURY')", "        if not alternative:\n            interim_bps=equity/D(end)\n            r.update(interim_bps=str(interim_bps),interim_pbr_at_krx_close=str(close/interim_bps),\n                     interim_bps_receipt=cur['receipt'],interim_bps_asof=er['equity_date'],\n                     interim_share_basis='PERIOD_END_COMMON_ISSUED_MINUS_TREASURY')")
+              s=replace(s,"r['annual_share_receipt']=a['receipt'];r['share_continuity_state']='ANNUAL_INTERIM_CURRENT_ISSUED_COMMON_COUNTS_AGREE'","r['annual_share_receipt']=a['receipt'];r['share_continuity_state']='ANNUAL_COMMON_KRX_ARCHIVE_CAP_AGREE_INTERIM_UNREPORTED' if alternative else 'ANNUAL_INTERIM_CURRENT_ISSUED_COMMON_COUNTS_AGREE'")
+              s=replace(s,"r.update(state='DART_SOURCE_VALIDATED_RESEARCH_AB',verified_research_grade=gg,","r.update(state='DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED' if alternative else 'DART_SOURCE_VALIDATED_RESEARCH_AB',verified_research_grade=gg,")
+              return s
+
+          for name,fn in [('v5_full_share_evidence.py',shares),('v5_full_pipeline.py',pipeline)]:
+              p=Path('scripts')/name;raw=p.read_bytes()
+              if hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()!=expected[name]:raise SystemExit('SOURCE_BLOB_CHANGED_NO_PATCH')
+              val=fn(p.read_text());compile(val,name,'exec');p.write_text(val)
+          print('EXACT_SOURCE_BLOBS_PATCHED_AND_COMPILED')
+          PY
+          python scripts/v5_full_share_evidence.py --self-test
+          python scripts/v5_full_pipeline.py --self-test
+      - name: Replay actual encrypted evidence and verify all previous decisions are unchanged
+        env:
+          KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python /tmp/v5-annual-fallback-replay.py apply
+      - name: Persist only tested narrow correction and missing-data markers if main has not moved
+        run: |
+          set -euo pipefail
+          expected=$'data/v5_share_evidence/cache.aes\nscripts/v5_full_pipeline.py\nscripts/v5_full_share_evidence.py'
+          test -z "$(git ls-files --others --exclude-standard)"
+          test "$(git diff --name-only | sort)" = "$expected"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- data/v5_share_evidence/cache.aes scripts/v5_full_pipeline.py scripts/v5_full_share_evidence.py
+          test "$(git diff --cached --name-only | sort)" = "$expected"
+          git commit -m 'Use verified annual ratios when exact interim share numbers are unreported (research only)'
+          git push origin HEAD:refs/heads/main
+          echo 'ANNUAL_FALLBACK_APPLIED_AFTER_ACTUAL_VALIDATION'
       - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
         with:
-          name: krx-v5-total-continuity-trial
-          path: /tmp/v5-total-trial/summary.json
-          if-no-files-found: error
+          name: krx-v5-annual-fallback-gate
+          path: /tmp/v5-annual-fallback-application/summary.json
+          if-no-files-found: warn
 
   reuse_source:
     if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'reuse-source' }}
