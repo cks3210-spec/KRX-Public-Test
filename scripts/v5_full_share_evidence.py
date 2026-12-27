@@ -479,9 +479,56 @@ def priority_research_codes(scope,metrics,links):
     return result
 
 
-def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,priority_codes=None,quality_codes=None):
+def focus_annual_valuation_tasks(root,scope,financial,links,tasks,quality_codes,hashes):
+    """Select the missing-capable evidence for the existing annual EPS/BPS
+    evaluation, not every planned legacy broker/weighted XML task.
+    Recompute the focus each snapshot; cached evidence and complete universe
+    planning stay intact. A missing source or EPS is a hold, not a zero.
+    """
+    from v5_full_pipeline import exact_dart_archive,direct_annual_eps,direct_owner_equity
+    from v5_valuation_crosscheck import positive
+    day=scope['market_date'];fi=index(financial['rows'],'code')
+    def source_for(code,rc):
+        found=[x for k,x in links['inputs'].items() if k.split(':')[0]==code and x.get('receipt')==rc
+               and x.get('fs_div')=='CFS' and links['decisions'].get(k,{}).get('receipt')==rc
+               and not str(links['decisions'][k].get('result','')).startswith('HOLD_')]
+        return found[0] if len(found)==1 else None
+    active=set();states=Counter()
+    for code in sorted(quality_codes):
+        f=fi[code];rec=f.get('ttm_receipts',[])
+        ar=f.get('annual_receipt')
+        if (f.get('state')!='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY' or
+                f.get('financial_evidence_state')!='ANNUAL_AND_TTM_LINKED_RESEARCH_ONLY' or
+                len(rec)!=3 or rec[0]!=ar):
+            states['HOLD_FOCUS_FINANCIAL_PERIOD']+=1;continue
+        annual=source_for(code,ar);cur=source_for(code,rec[1])
+        if not annual or not cur or annual.get('period')!='annual' or cur.get('period') not in ('q1','half','q3'):
+            states['HOLD_FOCUS_RECEIPT']+=1;continue
+        if type(annual.get('year')) is not int or cur.get('year')!=annual['year']+1 or annual.get('corp_code')!=cur.get('corp_code'):
+            states['HOLD_FOCUS_FINANCIAL_PERIOD']+=1;continue
+        a_raw=exact_dart_archive(root,annual,day,hashes);c_raw=exact_dart_archive(root,cur,day,hashes)
+        if a_raw is None or c_raw is None:
+            states['HOLD_FOCUS_ARCHIVE']+=1;continue
+        eps,eps_state=direct_annual_eps(a_raw)
+        if positive(eps) is None:
+            # The current annual ratio evaluator cannot yet consume a weighted
+            # XML substitute for missing reported EPS. Defer that recovery
+            # until its separate safe path is implemented; never retry blindly.
+            states[eps_state]+=1;continue
+        if any(positive(direct_owner_equity(raw)) is None or direct_owner_equity(raw)!=positive(src.get('accounts',{}).get('equity'))
+               for raw,src in ((a_raw,annual),(c_raw,cur))):
+            states['HOLD_FOCUS_EQUITY']+=1;continue
+        selected=[(tid,t) for tid,t in tasks.items() if t['code']==code and t['kind']=='ending' and t['receipt'] in (ar,rec[1]) and t['fs_div']=='CFS' and t['corp_code']==annual['corp_code']]
+        if len(selected)!=2 or {t['receipt'] for _,t in selected}!={ar,rec[1]}:
+            states['HOLD_FOCUS_ENDING_PLAN']+=1;continue
+        active.update(tid for tid,_ in selected);states['ANNUAL_VALUATION_ENDING_ONLY_READY']+=1
+    return active,dict(states)
+
+
+def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,priority_codes=None,quality_codes=None,active_task_ids=None):
     counts=Counter();changed=metadata=0;priority_codes=priority_codes or set();quality_codes=quality_codes or set()
     assert quality_codes<=priority_codes
+    if active_task_ids is not None:require(set(active_task_ids)<=set(tasks),'FOCUS_TASK_SCOPE_MISMATCH')
     def unresolved_ending_upgrade(entry,task):
         return (day and task['kind']=='ending' and task['code'] in priority_codes
                 and entry['result'].get('capital_structure_state')!='RECEIPT_TOTAL_EQUALS_COMMON_ONLY'
@@ -501,6 +548,9 @@ def run_collection(tasks,entries,client,path,key,day=None,xml_diagnostics=None,p
         old=entries.get(tid);old_ok=reusable(old,task)
         upgrade=bool(old_ok and unresolved_ending_upgrade(old,task))
         if old_ok and not upgrade:counts['CACHE_REUSED']+=1;continue
+        if active_task_ids is not None and tid not in active_task_ids:
+            # Defer API work before any request/retry metadata change.
+            counts['DEFERRED_NOT_REQUIRED_FOR_ANNUAL_VALUATION']+=1;continue
         if cooldown(entries.get(tid),task,day) and not retry_improved_ending(old,task):counts['PENDING_RETRY_COOLDOWN']+=1;continue
         if client.stop or client.calls>=client.limit or time.monotonic()>=client.deadline:counts['PENDING_BUDGET_OR_STOP']+=1;continue
         before=client.calls;result=collect_task(client,task);client.observe(result['state']);counts[result['state']]+=1
@@ -691,6 +741,21 @@ def self_test():
         run_collection({'a':task,'z':qtask},ordered,clt,cache,key,day,priority_codes={task['code'],qtask['code']},quality_codes={qtask['code']})
         assert clt.calls==1 and 'z' in ordered and 'a' not in ordered
         print('ENDING_PRIORITY_AND_RECOVERY_SELF_TEST_PASS 5')
+        # An already reported EPS does not justify a repeated document.xml
+        # request. Keep legacy evidence and postpone unrelated candidates.
+        weighted={**task,'kind':'weighted'}
+        preserved={'task':weighted,'result':{'state':'HOLD_RETRY_METADATA_ONLY','last_failure_state':'HOLD_XML_PARSE_INCOMPLETE'}}
+        focused={'w':preserved.copy()}
+        clt=Upgrade(json.dumps({'status':'000','list':[drow,total]}))
+        counts,changed,metadata=run_collection({'a':task,'z':qtask,'w':weighted},focused,clt,cache,key,day,
+            priority_codes={task['code'],qtask['code']},quality_codes={qtask['code']},active_task_ids={'z'})
+        assert clt.calls==1 and changed==1 and metadata==0 and focused['w']==preserved
+        assert counts['DEFERRED_NOT_REQUIRED_FOR_ANNUAL_VALUATION']==2 and 'a' not in focused
+        clt=Upgrade(None);before=dict(focused)
+        counts,changed,metadata=run_collection({'a':task,'w':weighted},focused,clt,cache,key,day,active_task_ids=set())
+        assert clt.calls==changed==metadata==0 and focused==before
+        assert counts=={'DEFERRED_NOT_REQUIRED_FOR_ANNUAL_VALUATION':2}
+        print('ANNUAL_VALUATION_FOCUSED_COLLECTION_SELF_TEST_PASS')
     _,extra=plan_scope(scope,metrics,{'decisions':decisions},[],{codes[0]})
     assert len(extra)==len(tasks)+1 and any(t['code']==codes[0] and t['kind']=='ending' and t['period']=='annual' for t in extra.values())
     print('COMMON_ONLY_TOTAL_PROOF_SELF_TEST_PASS')
@@ -787,11 +852,15 @@ def main():
     fin=evaluate(scope,metrics,link,holds)
     quality_codes={r['code'] for r in fin['rows'] if r['state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY'}&priority_codes
     report,tasks=plan_scope(scope,metrics,link,holds,priority_codes)
+    focused,focus_states=focus_annual_valuation_tasks(a.root.resolve(),scope,fin,link,tasks,quality_codes,hashes)
+    report['annual_valuation_focus_states']=focus_states
+    report['annual_valuation_focus_tasks']=len(focused)
+    report['collection_policy']='ANNUAL_VALUATION_ENDING_ONLY'
     path=a.root.resolve()/CACHE_REL;calls=changed=metadata=0;counts={};entries={};xml_diagnostics=Counter()
     stop_reason='PLAN_ONLY';effective_seconds=0;started=time.monotonic()
     if a.collect:
         key=os.environ.get('KIS_DATA_ARCHIVE_KEY','');dart=os.environ.get('DART_API_KEY','');require(bool(dart),'MISSING_DART_KEY');cipher(key)
-        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics,priority_codes,quality_codes);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
+        entries=load_cache(path,key);client=Client(dart,a.max_calls,a.max_seconds,a.stop_before_kst);counts,changed,metadata=run_collection(tasks,entries,client,path,key,scope['market_date'],xml_diagnostics,priority_codes,quality_codes,focused);calls=client.calls;stop_reason=client.stop_reason(counts);effective_seconds=client.max_seconds
         report['priority_research_codes']=len(priority_codes)
         report['priority_quality_codes']=len(quality_codes)
         report['priority_quality_ending_tasks']=sum(t['kind']=='ending' and t['code'] in quality_codes for t in tasks.values())
@@ -800,6 +869,7 @@ def main():
     report.update(collection_stop_reason=stop_reason,collection_time_budget_seconds=effective_seconds,collection_elapsed_seconds=round(time.monotonic()-started,1))
     report['share_counts_independently_verified']=False;report['investment_decisions_authorized']=False;report['final_buy_signals']=0
     # Publish aggregate counts only; detailed receipt task IDs and evidence are not emitted.
+    require(all(sha(a.root.resolve()/rel)==h for rel,h in hashes.items()),'SOURCE_CHANGED_DURING_COLLECTION')
     summary={k:v for k,v in report.items() if k!='rows'};a.out.mkdir(parents=True,exist_ok=True);(a.out/'share_summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
 
 if __name__=='__main__':main()
