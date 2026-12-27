@@ -1,9 +1,9 @@
 {
   "authoritative_kis_research_status_path": "data/v5_full_research/latest_status.json",
   "candidate_market_source": "data/latest.csv",
-  "candidate_rows": 23,
+  "candidate_rows": 25,
   "candidate_states": {
-    "HOLD_KIS_ENCRYPTED_FULL_SCOPE_ONLY": 23
+    "HOLD_KIS_ENCRYPTED_FULL_SCOPE_ONLY": 25
   },
   "cohort_exists": false,
   "external_financial_api_calls": 0,
@@ -11,9 +11,9 @@
   "financial_disclosure_asof_verified": false,
   "investment_decisions_authorized": false,
   "kis_archive_state": "HOLD_KIS_ENCRYPTED_FULL_SCOPE_ONLY",
-  "market_date": "20261223",
+  "market_date": "20261224",
   "market_provenance": "EXACT_LATEST_HASH",
-  "market_rows": 2774,
+  "market_rows": 2775,
   "notes": [
     "KIS observation and KRX official valuation are distinct. Matching close does not prove PER/PBR effective date.",
     "Illustrative reference uses existing R14 model, not a certified fair price or buy instruction.",
@@ -22,15 +22,15 @@
   "official_krx_per_pbr_verified": false,
   "research_reference_rows": 0,
   "share_class_verified": false,
-  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261223/2bdfdb1fb53e13b461e1a0bd8b1050bc23e96d6976bc2397d4f550578b556a16/research.json",
-  "snapshot_sha256": "2bdfdb1fb53e13b461e1a0bd8b1050bc23e96d6976bc2397d4f550578b556a16",
+  "snapshot_path": "v5_reports/v5_integrated_research/sessions/20261224/1e0f2d8d204b20bce6f80ea0b54dbf517e621f807d56518f1b8ff8c7eeabac73/research.json",
+  "snapshot_sha256": "1e0f2d8d204b20bce6f80ea0b54dbf517e621f807d56518f1b8ff8c7eeabac73",
   "source_sha256": {
-    "data/latest.csv": "2fa2b5f4342436a2241c4cccabd59e52940cb8c82b2ca697f1d65a8822d39b4a",
-    "data/summary.json": "3a1a073d53e29fb570c55f5874235f45feeb96c1f474ce9effd6ede58d764170",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/20261223/094b5ba92eb79935271f88979896bf35ae7e5ce6348e340842e171494656af75/official_ratio_review_queue.csv": "4b330b56bb51c895dbf0da51fd5fe11070220773c8d7a89dbbf1a6547e43bc0c",
-    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "c6cb140e012cfe22114516ce6e09b9d6e4d17b2a8b1e45381af21575442a0763",
-    "data/v5_kis_valuation/sessions/20261223/observations.aes": "719f0f2a08c71acfa82c95696b1ada9bb6c3b8bdc7f00b6076913346b58cdc5f",
-    "data/v5_kis_valuation/sessions/20261223/status.json": "e2d413da799b0e9914469367f32f71c7f062a45b39273b1360ba7644da79606c",
+    "data/latest.csv": "14f8721b3239b24881c8c9a02c3c1a63cce62090730e06788a57270051b91335",
+    "data/summary.json": "cfe576f4a1275e3a390cc355fd4584b388841135c8c8854d708720be3dac9681",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/20261224/42155e86a6894ff6973fdd4df5ffca8f10adb562ca6850fb7798838ce2aec5be/official_ratio_review_queue.csv": "437be87fb354780deb6cf4575f8cec5cb6dfad25c271ebf83b06cbc13c30c3ed",
+    "data/v5_financial_m/filing_refresh/candidate_regrade/latest_status.json": "e5267a756f2f99a91e0ef1b97f16dcb9502832349bd6f3e3e424795314773b7e",
+    "data/v5_kis_valuation/sessions/20261224/observations.aes": "efeabd047591b9c9495c64455a5b4bb800ef8d7873e355c50ed1f0b4d6c521fd",
+    "data/v5_kis_valuation/sessions/20261224/status.json": "de5123eb9ba5bc348ea6ae6faf426dff807991aaf9bb1bd8b5ee7bce7e713d62",
     "scripts/krx_v5_r14_grade_engine.py": "d56d5c6ae152d085b34e51d1d417a59adce322f548cb75a8e8144aaf14bd3afa"
   },
   "state": "STAGE5_RESEARCH_INTEGRATED",
