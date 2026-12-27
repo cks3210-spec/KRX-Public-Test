@@ -51,8 +51,12 @@ jobs:
                   count_maps[k]=values
               grades=count_maps[keys[0]];states=count_maps[keys[1]];n=full.get('market_rows')
               total=sum(grades.values())
-              if set(grades)-{'A','B'} or type(n) is not int or n<0 or sum(states.values())!=n or states.get('DART_SOURCE_VALIDATED_RESEARCH_AB',0)!=total or any(sum(v.values())>n for v in count_maps.values()):raise ValueError('INCONSISTENT_DART_AGGREGATE')
-              return {'state':'DART_RESEARCH_GRADE_EVALUATED','verified_research_ab_count':total,'grade_counts':{'A':grades.get('A',0),'B':grades.get('B',0)},'validation_states':states,'reported_eps_states':count_maps[keys[2]],'bps_states':count_maps[keys[3]],'kis_comparison_states':count_maps[keys[4]],'investment_decisions_authorized':False}
+              # Direct annual grades can use annual/KRX continuity when interim shares were not reported.
+              # Keep that research-only subset distinct from rows with interim share evidence.
+              full_interim=states.get('DART_SOURCE_VALIDATED_RESEARCH_AB',0)
+              interim_unreported=states.get('DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED',0)
+              if set(grades)-{'A','B'} or type(n) is not int or n<0 or sum(states.values())!=n or full_interim+interim_unreported!=total or any(sum(v.values())>n for v in count_maps.values()):raise ValueError('INCONSISTENT_DART_AGGREGATE')
+              return {'state':'DART_RESEARCH_GRADE_EVALUATED','verified_research_ab_count':total,'full_interim_share_evidence_ab_count':full_interim,'interim_share_unreported_ab_count':interim_unreported,'grade_counts':{'A':grades.get('A',0),'B':grades.get('B',0)},'validation_states':states,'reported_eps_states':count_maps[keys[2]],'bps_states':count_maps[keys[3]],'kis_comparison_states':count_maps[keys[4]],'investment_decisions_authorized':False}
           fixture={'market_date':'20261201','state':'FULL_SCOPE_RESEARCH_ONLY','investment_decisions_authorized':False,'final_ab_count':0,'final_buy_signals':0,'input_fingerprint':'a'*64,'source_commit':'b'*40,'run_id':'1','same_date_complete_kis':False}
           assert bridge('20261201','20261201',fixture)=='RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD'
           assert bridge('20261202','20261201',fixture).startswith('HOLD_')
@@ -65,7 +69,16 @@ jobs:
           except ValueError:pass
           else:raise AssertionError('bad DART aggregate accepted')
           assert dart_grade_coverage({**validated,'stage_counts':{**validated['stage_counts'],'dart_verified_research_grade_counts':{},'dart_verified_research_states':{'HOLD_DART_ANNUAL_RECEIPT':4}}})['verified_research_ab_count']==0
-          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 8')
+          mixed={**validated,'market_rows':5,'stage_counts':{**validated['stage_counts'],'dart_verified_research_grade_counts':{'A':2,'B':2},'dart_verified_research_states':{'DART_SOURCE_VALIDATED_RESEARCH_AB':1,'DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED':3,'HOLD_DART_ANNUAL_RECEIPT':1}}}
+          m=dart_grade_coverage(mixed)
+          assert m['verified_research_ab_count']==4 and m['full_interim_share_evidence_ab_count']==1 and m['interim_share_unreported_ab_count']==3 and m['investment_decisions_authorized'] is False
+          try:dart_grade_coverage({**mixed,'stage_counts':{**mixed['stage_counts'],'dart_verified_research_grade_counts':{'A':2,'B':1}}})
+          except ValueError:pass
+          else:raise AssertionError('inconsistent mixed DART count accepted')
+          try:dart_grade_coverage({**mixed,'stage_counts':{**mixed['stage_counts'],'dart_verified_research_states':{'DART_SOURCE_VALIDATED_RESEARCH_AB':1,'HOLD_DART_ANNUAL_RECEIPT':4}}})
+          except ValueError:pass
+          else:raise AssertionError('hold rows treated as research grades')
+          print('FULL_SCOPE_BRIDGE_SELF_TEST_PASS 11')
           if os.environ.get('BRIDGE_SELF_TEST')=='1':raise SystemExit(0)
           now=dt.datetime.now(ZoneInfo('Asia/Seoul')); today=now.date()
           cal=xc.get_calendar('XKRX',start=str(today-dt.timedelta(days=30)),end=str(today+dt.timedelta(days=10)))
@@ -73,7 +86,7 @@ jobs:
           day=cal.previous_session(str(today)).strftime('%Y%m%d')
           market=read(Path('data/summary.json'))['latest_trading_date']; source=Path('data/v5_full_research/latest_status.json')
           full=read(source) if source.is_file() else {}; state=bridge(day,market,full)
-          out={'schema_version':2,'state':state,'market_date':market,'expected_market_date':day,'evaluation_date_kst':now.strftime('%Y%m%d'),'generated_kst':now.isoformat(),'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'run_id':os.environ['GITHUB_RUN_ID'],'candidates':[],'verified_fair_prices':0,'final_buy_signals':0,'final_sell_signals':0,'investment_decisions_authorized':False,'financial_api_calls':0,'intraday_prices_verified':False,'blockers':[] if state.startswith('RESEARCH_') else [state],'notes':['Full scope aggregate only; provisional counts, source-validated research grades and investment authorization are distinct.']}
+          out={'schema_version':2,'state':state,'market_date':market,'expected_market_date':day,'evaluation_date_kst':now.strftime('%Y%m%d'),'generated_kst':now.isoformat(),'source_commit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'run_id':os.environ['GITHUB_RUN_ID'],'candidates':[],'verified_fair_prices':0,'final_buy_signals':0,'final_sell_signals':0,'investment_decisions_authorized':False,'financial_api_calls':0,'intraday_prices_verified':False,'blockers':[] if state.startswith('RESEARCH_') else [state],'notes':['Full scope aggregate only; provisional counts, annual research grades (including separately counted interim-share-unreported rows) and investment authorization are distinct.']}
           if state.startswith('RESEARCH_'):
               out.update(full_research_run_id=full['run_id'],full_research_status_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),market_rows=full['market_rows'],research_grade_counts=full['research_grade_counts'],same_date_complete_kis=full['same_date_complete_kis'],share_evidence=full['share_evidence'],blockers=full['blockers'])
               try:
