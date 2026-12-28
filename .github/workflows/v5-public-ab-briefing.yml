@@ -1,0 +1,270 @@
+name: KRX v5 Public A-B Research Briefing
+'on':
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify = actual saved research + public source; self-test = offline only'
+        type: choice
+        options: [verify, self-test]
+        default: verify
+  schedule:
+    - cron: '50 4 * * 1-5' # 13:50 KST; FSC prices available after 13:00
+permissions:
+  contents: write
+concurrency:
+  group: krx-v5-public-ab-briefing
+  cancel-in-progress: false
+jobs:
+  briefing:
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing research readers
+        run: python -m pip install --disable-pip-version-check 'cryptography>=44,<49' 'defusedxml>=0.7,<1' 'exchange-calendars>=4.5,<5'
+      - name: Verify public-safe named research briefing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIS_DATA_ARCHIVE_KEY: ${{ secrets.KIS_DATA_ARCHIVE_KEY }}
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'verify' }}
+          PYTHONPATH: scripts
+        run: |
+          set -euo pipefail
+          cat > /tmp/v5-public-ab.py <<'PYCODE'
+          import csv, datetime as dt, hashlib, io, json, os, re, subprocess, sys, urllib.parse, urllib.request
+          from collections import Counter
+          from decimal import Decimal as D
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          REPO = 'cks3210-spec/KRX-Public-Test'
+          STATUS = 'data/v5_full_research/latest_status.json'
+          OUT = 'data/v5_public_ab_briefing/latest.json'
+          URL = 'https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo'
+          MARKETS = {'KOSPI','KOSDAQ'}
+          KST = ZoneInfo('Asia/Seoul')
+
+          class Hold(Exception): pass
+
+          def need(ok, reason):
+              if not ok: raise Hold(reason)
+
+          def command(*args):
+              return subprocess.check_output(args, stderr=subprocess.DEVNULL)
+
+          def git(*args): return command('git', *args)
+          def gh(path): return json.loads(command('gh', 'api', path))
+          def read_git(commit, path): return git('show', commit+':'+path)
+          def sha_blob(data): return hashlib.sha1(('blob '+str(len(data))+'\0').encode()+data).hexdigest()
+
+          def pos(x):
+              n=D(str(x).replace(',','')); need(n.is_finite() and n>0,'INVALID_POSITIVE_VALUE'); return n
+
+          def integer(x):
+              s=str(x).strip().replace(',',''); need(bool(re.fullmatch(r'\d+',s)),'INVALID_PUBLIC_NUMBER'); return int(s)
+
+          def code6(x):
+              s=str(x).strip().upper()
+              if len(s)==7 and s.startswith('A'): s=s[1:]
+              need(bool(re.fullmatch('[0-9A-Z]{6}',s)),'INVALID_PUBLIC_CODE'); return s
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+
+          def portal_rows(day, fetch_page):
+              result={}; seen=set(); expected=None
+              for page in range(1,11):
+                  payload=fetch_page(page); body=payload.get('response',payload)
+                  need(str(body['header']['resultCode']) in ('00','0'),'PUBLIC_API_RESULT_INVALID')
+                  b=body['body']; n=integer(b['totalCount']); size=integer(b['numOfRows'])
+                  need(integer(b['pageNo'])==page and 0<size<=1000 and 0<n<=size*10,'PUBLIC_API_PAGE_METADATA')
+                  if expected is None: expected=(n,size)
+                  need(expected==(n,size),'PUBLIC_API_CHANGED_DURING_READ')
+                  items=b.get('items') or {}; rows=items.get('item',[]) if isinstance(items,dict) else []
+                  if isinstance(rows,dict): rows=[rows]
+                  need(isinstance(rows,list) and len(rows)==min(size,max(0,n-(page-1)*size)),'PUBLIC_API_PAGE_INCOMPLETE')
+                  for r in rows:
+                      need(r['basDt']==day,'PUBLIC_API_DATE_MISMATCH')
+                      c=code6(r['srtnCd']); need(c not in seen,'PUBLIC_API_DUPLICATE_CODE'); seen.add(c)
+                      market=str(r.get('mrktCtg') or r.get('mrktCls') or '').strip().upper()
+                      market={'유가증권':'KOSPI','유가증권시장':'KOSPI','코스피':'KOSPI','코스닥':'KOSDAQ','코넥스':'KONEX'}.get(market,market)
+                      if market=='KONEX': continue
+                      need(market in MARKETS,'PUBLIC_API_MARKET_INVALID')
+                      name=str(r.get('itmsNm','')).strip(); need(0<len(name)<=100 and not any(ord(ch)<32 for ch in name),'PUBLIC_API_NAME_INVALID')
+                      price=integer(r['clpr']); cap=integer(r['mrktTotAmt']); shares=integer(r['lstgStCnt'])
+                      need(price>0 and shares>0 and price*shares==cap,'PUBLIC_API_SHARE_CAP_MISMATCH')
+                      result[c]={'market':market,'name':name,'price':price,'cap':cap,'shares':shares}
+                  if page*size>=n: break
+              need(expected is not None and len(seen)==expected[0],'PUBLIC_API_TOTAL_INCOMPLETE')
+              return result
+
+          def market_fetcher(day,key):
+              def get(page):
+                  q=urllib.parse.urlencode({'serviceKey':urllib.parse.unquote(key),'numOfRows':1000,'pageNo':page,'resultType':'json','basDt':day})
+                  try:
+                      req=urllib.request.Request(URL+'?'+q,headers={'Accept':'application/json'})
+                      with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r: data=r.read(25_000_001)
+                      need(len(data)<=25_000_000,'PUBLIC_API_RESPONSE_TOO_LARGE')
+                      return json.loads(data.decode('utf-8-sig'))
+                  except Hold: raise
+                  except Exception: raise Hold('PUBLIC_API_UNAVAILABLE') from None
+              return get
+
+          def publish_row(row, market, fsc, link):
+              # No raw market/broker observations or filing rows are copied into the output.
+              r=row['dart_verified_research']; c=row['code']; gr=r['verified_research_grade']; d=row['market_date']
+              need(r['market_date']==d and r['code']==c and gr in ('A','B'),'DIRECT_GRADE_SCHEMA')
+              need(row['scope_state']=='EVALUATE_COMMON_STOCK_RESEARCH_ONLY' and row['financial_state']=='GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY','FINANCIAL_GATE_MISMATCH')
+              need(r['state'] in ('DART_SOURCE_VALIDATED_RESEARCH_AB','DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED') and r['investment_authorized'] is False and r['buy_signal'] is False,'DIRECT_GRADE_STATE')
+              need(market['BAS_DD']==d and market['ISU_CD']==c and market['MARKET']==fsc['market'],'MARKET_IDENTITY_MISMATCH')
+              price,cap=pos(market['TDD_CLSPRC']),pos(market['MKTCAP']); need(price==fsc['price']==pos(r['close_krw']) and cap==fsc['cap'] and cap>=100_000_000_000,'PUBLIC_MARKET_PRICE_CAP_MISMATCH')
+              ar=r['annual_basis_review']; need(ar['state']=='ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY' and ar['annual_issued_common_shares']==ar['listed_shares_from_cap_and_close']==fsc['shares'],'PUBLIC_LISTED_SHARES_MISMATCH')
+              # Do not permit provider ratios to enter the public result. Calculate again
+              # using the independent portal price and DART-based EPS/BPS from the verified row.
+              v=r['valuation_selection']; need(v['state']=='CALCULATED_ANNUAL_RATIOS' and v['ratio_source']=='DART_ANNUAL_CALCULATED','NONPUBLIC_OR_UNSUPPORTED_RATIO_BASIS')
+              eps,bps=pos(r['annual_eps']),pos(r['bps']); pe=D(fsc['price'])/eps; pb=D(fsc['price'])/bps
+              need(pe==pos(v['screen_per']) and pb==pos(v['screen_pbr']),'INDEPENDENT_RATIO_MISMATCH')
+              val=25 if pe<=12 and pb<=D('1.5') else 15 if pe<=20 and pb<=3 else 0
+              need(val>0,'INDEPENDENT_VALUATION_GATE_MISMATCH')
+              rc=r['annual_eps_receipt']; need(bool(re.fullmatch(r'\d{14}',rc)) and rc[:8]<=d and rc==r['bps_receipt']==ar['annual_receipt'],'DART_RECEIPT_MISMATCH')
+              matches=[a for k,a in link['inputs'].items() if k.split(':')[0]==c and a.get('receipt')==rc and a.get('period')=='annual' and a.get('fs_div')=='CFS']
+              need(len(matches)==1,'DART_ANNUAL_INPUT_MISMATCH'); annual=matches[0]
+              strict=link['strict_ttm'].get(c,{}); receipts=strict.get('receipts',[])
+              need(len(receipts)==3 and receipts[0]==rc and all(isinstance(x,str) and re.fullmatch(r'\d{14}',x) and x[:8]<=d for x in receipts),'DART_TTM_RECEIPT_MISMATCH')
+              ac=annual['accounts']; profit=pos(ac['profit']); equity=pos(ac['equity']); prior=pos(ac['previous_equity']); ttm=pos(strict['ttm_profit']); liabilities=D(str(ac['liabilities']))
+              need(liabilities.is_finite() and liabilities>=0,'DART_LIABILITY_INVALID')
+              roe=100*profit/((equity+prior)/2); leverage=100*liabilities/equity
+              p1=25 if roe>=12 else 15 if roe>=8 else 0
+              p2=25 if leverage<=80 else 15 if leverage<=150 else 0
+              p3=25 if ttm>=profit else 15 if ttm>=profit*D('.85') else 0
+              score=p1+p2+p3+val; need(score==r['verified_research_score'] and gr==('A' if score>=85 else 'B' if score>=65 else None),'INDEPENDENT_GRADE_MISMATCH')
+              warning='중간기 주식수 미공시: 연간 자료 기준, 별도 확인 필요' if r['state'].endswith('INTERIM_UNREPORTED') else '중간기 주식수 증빙도 확보'
+              return {'code':c,'name':fsc['name'],'grade':gr,'score':score,
+                      'reasons':{'roe':{25:'ROE 12% 이상',15:'ROE 8% 이상 12% 미만',0:'ROE 8% 미만'}[p1],
+                                 'owner_equity_leverage':{25:'자기자본 대비 부채 80% 이하',15:'자기자본 대비 부채 80% 초과 150% 이하',0:'자기자본 대비 부채 150% 초과'}[p2],
+                                 'ttm_profit':{25:'최근 12개월 순이익이 연간 순이익 이상',15:'최근 12개월 순이익이 연간의 85% 이상',0:'최근 12개월 순이익이 연간의 85% 미만'}[p3],
+                                 'valuation':{25:'연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하',15:'연간 EPS/BPS 계산 PER 20 이하 및 PBR 3 이하'}[val]},
+                      'financial_evidence_note':warning,'annual_filing_receipt':rc,'research_only':True}
+
+
+          def main():
+              import exchange_calendars as xcals
+              now=dt.datetime.now(KST); cal=xcals.get_calendar('XKRX',start=str(now.date()-dt.timedelta(days=90)),end=str(now.date()+dt.timedelta(days=10)))
+              if not cal.is_session(str(now.date())): raise Hold('SKIP_CLOSED_MARKET')
+              expected=cal.previous_session(str(now.date())).strftime('%Y%m%d')
+              raw=Path(STATUS).read_bytes(); st=json.loads(raw); day=st['market_date']
+              need(bool(re.fullmatch(r'\d{8}',day)) and day<=expected,'INVALID_RESEARCH_DATE')
+              if os.environ['GITHUB_EVENT_NAME']=='schedule': need(day==expected,'WAIT_CURRENT_RESEARCH_RESULT')
+              date=dt.datetime.strptime(day,'%Y%m%d').date(); need(cal.is_session(str(date)),'INVALID_RESEARCH_SESSION')
+              next_day=cal.next_session(str(date)).date()
+              need(now.date()>next_day or (now.date()==next_day and now.hour>=13),'WAIT_PUBLIC_DATA_AFTER_1300')
+              need(st['state']=='FULL_SCOPE_RESEARCH_ONLY' and st['filing_inventory_complete'] is True and st['filing_scanned_through']==day and st['investment_decisions_authorized'] is False,'RESEARCH_STATUS_NOT_VERIFIED')
+              grade_counts=st['stage_counts']['dart_verified_research_grade_counts']; need(set(grade_counts)<= {'A','B'} and all(type(v) is int and v>0 for v in grade_counts.values()),'GRADE_COUNTS_INVALID')
+              # Locate the single revision actually committed with the aggregate status;
+              # never guess latest ciphertext from dates, counts, or revision directory order.
+              head=git('rev-parse','HEAD').decode().strip(); slug=urllib.parse.urlencode({'sha':head,'path':STATUS,'per_page':1})
+              commits=gh('repos/'+REPO+'/commits?'+slug); need(len(commits)==1,'STATUS_COMMIT_UNRESOLVED')
+              sc=commits[0]['sha']; need(bool(re.fullmatch('[0-9a-f]{40}',sc)),'INVALID_STATUS_COMMIT')
+              files=gh('repos/'+REPO+'/commits/'+sc)['files']
+              st_files=[f for f in files if f['filename']==STATUS]; need(len(st_files)==1 and st_files[0]['sha']==sha_blob(raw),'STATUS_BLOB_MISMATCH')
+              revisions=[f for f in files if f['status']=='added' and re.fullmatch(r'data/v5_full_research/revisions/[0-9a-f]{64}/'+day+r'\.aes',f['filename'])]
+              need(len(revisions)==1,'HOLD_EXACT_SNAPSHOT_REVISION_NOT_LINKED')
+              rec=revisions[0]; p=Path(rec['filename']); need(p.is_file() and sha_blob(p.read_bytes())==rec['sha'],'REVISION_BLOB_MISMATCH')
+              key=os.environ.get('KIS_DATA_ARCHIVE_KEY',''); need(bool(re.fullmatch('[0-9a-fA-F]{64}',key)),'EXISTING_ARCHIVE_KEY_UNAVAILABLE')
+              from v5_full_pipeline import read_snapshot
+              snap=read_snapshot(p,key); need(snap['snapshot_sha256']==p.parent.name and snap['market_date']==day and snap['scope_sha256']==st['scope_sha256'] and len(snap['rows'])==st['market_rows'],'SNAPSHOT_STATUS_MISMATCH')
+              candidates=[r for r in snap['rows'] if r.get('dart_verified_research',{}).get('verified_research_grade') in ('A','B')]
+              need(dict(Counter(r['dart_verified_research']['verified_research_grade'] for r in candidates))==grade_counts,'SNAPSHOT_GRADE_COUNTS_MISMATCH')
+              src=st['source_commit']; need(bool(re.fullmatch('[0-9a-f]{40}',src)),'INVALID_INPUT_COMMIT')
+              git('fetch','--no-tags','--depth=1','origin',src)
+              market_rows=list(csv.DictReader(io.StringIO(read_git(src,'data/latest.csv').decode('utf-8-sig'))))
+              market={r['ISU_CD']:r for r in market_rows}; need(len(market)==len(market_rows)==st['market_rows'] and all(r['BAS_DD']==day for r in market_rows),'SOURCE_MARKET_SCOPE_MISMATCH')
+              link=json.loads(read_git(src,'data/v5_financial_m/filing_refresh/analysis_link.json'))
+              need(link['filing_inventory_complete'] is True and link['filing_scanned_through']==day and not link.get('filing_refresh_error'),'DART_SOURCE_DATE_OR_INVENTORY_MISMATCH')
+              fsc_key=os.environ.get('PUBLIC_DATA_API_KEY','').strip(); need(bool(fsc_key),'EXISTING_PUBLIC_DATA_KEY_UNAVAILABLE')
+              portal=portal_rows(day,market_fetcher(day,fsc_key)); counts=Counter(r['market'] for r in portal.values())
+              need(counts['KOSPI']>=500 and counts['KOSDAQ']>=1000 and len(portal)>=2000,'PUBLIC_MARKET_COVERAGE_INCOMPLETE')
+              rows=[]
+              for r in candidates:
+                  c=r['code']; need(c in market and c in portal,'PUBLIC_CANDIDATE_NOT_MATCHED')
+                  rows.append(publish_row(r,market[c],portal[c],link))
+              need(len({r['code'] for r in rows})==len(rows),'DUPLICATE_PUBLIC_CANDIDATE')
+              report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','market_date':day,'expected_market_date':expected,
+                      'state':'PUBLIC_RESEARCH_BRIEFING_READY' if day==expected else 'HISTORICAL_RESEARCH_BRIEFING_READY',
+                      'generated_kst':now.isoformat(),'research_run_id':st['run_id'],'research_status_sha256':hashlib.sha256(raw).hexdigest(),
+                      'grade_counts':grade_counts,'candidates':sorted(rows,key=lambda r:(r['grade'],-r['score'],r['code'])),
+                      'source_attribution':{'market':'금융위원회_주식시세정보 (공공데이터포털, KRX 제공)','market_url':'https://www.data.go.kr/data/15094808/openapi.do','financial':'금융감독원 OpenDART 공시','financial_url':'https://opendart.fss.or.kr/'},
+                      'note':'기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 연구등급이며 최종 매수 승인이나 적정가격이 아님. KIS 또는 KRX 원본 수치 미공개.',
+                      'investment_authorized':False}
+              Path('/tmp/v5-public-ab-status-blob').write_text(sha_blob(raw))
+              Path('/tmp/v5-public-ab-validated.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              print('PUBLIC_AB_VERIFIED',day,'A',grade_counts.get('A',0),'B',grade_counts.get('B',0))
+
+
+          def test():
+              day='20261224'; c='123456'; rc='20260318000000'; row={'code':c,'market_date':day,'scope_state':'EVALUATE_COMMON_STOCK_RESEARCH_ONLY','financial_state':'GROWTH_AND_HEALTH_CRITERIA_MET_RESEARCH_ONLY','dart_verified_research':{'code':c,'market_date':day,'verified_research_grade':'A','verified_research_score':100,'state':'DART_SOURCE_VALIDATED_RESEARCH_AB','investment_authorized':False,'buy_signal':False,'close_krw':'10000','annual_eps':'1000','bps':'10000','annual_eps_receipt':rc,'bps_receipt':rc,'annual_basis_review':{'state':'ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY','annual_receipt':rc,'annual_issued_common_shares':10000000,'listed_shares_from_cap_and_close':10000000},'valuation_selection':{'state':'CALCULATED_ANNUAL_RATIOS','ratio_source':'DART_ANNUAL_CALCULATED','screen_per':'10','screen_pbr':'1'}}}
+              m={'BAS_DD':day,'ISU_CD':c,'MARKET':'KOSPI','TDD_CLSPRC':'10000','MKTCAP':'100000000000'}; f={'market':'KOSPI','name':'TEST','price':10000,'cap':100000000000,'shares':10000000}
+              l={'inputs':{c+':2025:annual':{'receipt':rc,'period':'annual','fs_div':'CFS','accounts':{'profit':'15','equity':'100','previous_equity':'100','liabilities':'50'}}},'strict_ttm':{c:{'receipts':[rc,'20261115000000','20251115000000'],'ttm_profit':'16'}}}
+              result=publish_row(row,m,f,l); need(result['score']==100 and result['name']=='TEST' and 'price' not in result and 'cap' not in result,'TEST_OUTPUT')
+              row['dart_verified_research']['verified_research_score']=90
+              try: publish_row(row,m,f,l)
+              except Hold as e: need(str(e)=='INDEPENDENT_GRADE_MISMATCH','TEST_SCORE')
+              else: raise Hold('TEST_SCORE_ACCEPTED')
+              row['dart_verified_research']['verified_research_score']=100
+              try: publish_row(row,m,{**f,'price':10001},l)
+              except Hold as e: need(str(e)=='PUBLIC_MARKET_PRICE_CAP_MISMATCH','TEST_PRICE')
+              else: raise Hold('TEST_PRICE_ACCEPTED')
+              item={'basDt':day,'srtnCd':c,'mrktCtg':'KOSPI','itmsNm':'TEST','clpr':'10000','mrktTotAmt':'100000000000','lstgStCnt':'10000000'}
+              def payload(items): return {'response':{'header':{'resultCode':'00'},'body':{'totalCount':len(items),'pageNo':1,'numOfRows':1000,'items':{'item':items}}}}
+              need(portal_rows(day,lambda _:payload([item]))[c]==f,'TEST_PORTAL')
+              for bad in ([{**item,'basDt':'20261223'}],[item,item],[{**item,'lstgStCnt':'10000001'}]):
+                  try: portal_rows(day,lambda _:payload(bad))
+                  except Hold: pass
+                  else: raise Hold('TEST_BAD_PORTAL_ACCEPTED')
+              print('PUBLIC_AB_SELF_TEST_PASS')
+
+          if __name__=='__main__':
+              try:
+                  test()
+                  if os.environ.get('MODE')!='self-test': main()
+              except Hold as e:
+                  print('PUBLIC_AB_NOT_PUBLISHED:',str(e)); sys.exit(0 if str(e).startswith(('SKIP_','WAIT_')) else 1)
+              except Exception:
+                  # Never log traceback, request URLs, decrypted data, or original source rows.
+                  print('PUBLIC_AB_NOT_PUBLISHED: UNEXPECTED_INPUT_OR_RUNTIME_ERROR'); sys.exit(1)
+          PYCODE
+          python /tmp/v5-public-ab.py
+      - name: Publish only validated new public research briefing
+        run: |
+          set -euo pipefail
+          file=data/v5_public_ab_briefing/latest.json
+          if [ ! -f /tmp/v5-public-ab-validated.json ]; then exit 0; fi
+          # Refresh main just before publication; never overwrite a new research result.
+          git fetch --no-tags origin main >/dev/null
+          if [ "$(git rev-parse FETCH_HEAD:data/v5_full_research/latest_status.json)" != "$(cat /tmp/v5-public-ab-status-blob)" ]; then
+            echo 'HOLD_RESEARCH_STATUS_CHANGED'; exit 1
+          fi
+          git reset --hard FETCH_HEAD >/dev/null
+          if [ -f "$file" ] && python - "$file" <<'PY'
+          import json,sys
+          a=json.load(open(sys.argv[1])); b=json.load(open('/tmp/v5-public-ab-validated.json'))
+          a.pop('generated_kst',None); b.pop('generated_kst',None)
+          raise SystemExit(0 if a==b else 1)
+          PY
+          then echo 'PUBLIC_AB_ALREADY_CURRENT'; exit 0; fi
+          mkdir -p "$(dirname "$file")"
+          cp /tmp/v5-public-ab-validated.json "$file"
+          git add -- "$file"
+          test "$(git diff --cached --name-only)" = "$file"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Publish verified public-source A-B research briefing' >/dev/null
+          git push origin HEAD:main >/dev/null
+          echo 'PUBLIC_AB_BRIEFING_PUBLISHED'
