@@ -159,13 +159,17 @@
       "DART_ANNUAL_CALCULATED": 4
     },
     "annual_peer_daily_price_states": {
-      "HOLD_INSUFFICIENT_COMPARABLE_PEERS": 4
+      "PEER_RANGE_RESEARCH_ONLY": 2,
+      "HOLD_VALUATION_MODEL_DISAGREEMENT": 2
     },
     "annual_peer_daily_reference_states": {
       "PEER_REFERENCE_DAILY_RESEARCH_ONLY": 1
     },
     "annual_peer_daily_filter_counts": {
-      "HOLD_NEW_OR_UNCERTAIN_ANNUAL_FILING": 545
+      "DAILY_RECALCULATED": 532,
+      "HOLD_ANNUAL_CORRECTION_OR_UNCERTAIN_METADATA": 3,
+      "HOLD_KRX_CAP_AND_REFERENCE_SHARES_MISMATCH": 6,
+      "HOLD_ANNUAL_FILING_METADATA_MISSING": 4
     },
     "dart_direct_cohort_grade_counts": {
       "B": 4,
@@ -182,7 +186,7 @@
       "REVIEW_FLAT_OR_PROFIT_DECLINE": 1
     }
   },
-  "snapshot_state": "NEW_SNAPSHOT_ENCRYPTED",
+  "snapshot_state": "FIRST_SNAPSHOT_PRESERVED_CURRENT_DIFFERS",
   "financial_api_calls": 0,
   "blockers": [
     "KIS accounting basis, common-share amounts and corporate actions remain independently unreviewed",
@@ -220,13 +224,17 @@
     "market_date": "20261224",
     "state": "EVALUATED_REFERENCE_CLOSE_ONLY",
     "review_candidate_count": 4,
-    "price_condition_count": 0,
+    "price_condition_count": 2,
     "final_buy_review_count": 0,
     "approved_grade_counts": {},
     "review_states": {
-      "HOLD_PRICE_MODEL": 4
+      "HOLD_TRADING_RISK_EVIDENCE": 2,
+      "HOLD_PRICE_MODEL": 2
     },
-    "warning_counts": {},
+    "warning_counts": {
+      "INTERIM_SHARE_NUMBERS_UNREPORTED_ANNUAL_BASIS": 2,
+      "ONE_PERIOD_NONPOSITIVE_OPERATING_CASH_FLOW": 1
+    },
     "targeted_event_api_calls": 0,
     "targeted_event_api_calls_today": 0,
     "event_cache_state": "READY",
@@ -243,8 +251,8 @@
     "official_ratios_verified": false
   },
   "schema_version": 1,
-  "input_fingerprint": "1a06882ea57958ec0c3adbe2261756dff864fd2979c05d06575a23d29409b709",
-  "run_id": "52189275123",
-  "source_commit": "046f4c326c97b05aaf7d9d9fafd61395aa1f9088",
-  "generated_kst": "2026-12-28T08:39:15.936664+09:00"
+  "input_fingerprint": "38f42b9ed5402a054943dd95883ae6818ebd36eba96cd028683d37432488be91",
+  "run_id": "52299945399",
+  "source_commit": "b242327e46832062a1dc9f7d5fb0ada42da98f93",
+  "generated_kst": "2026-12-28T21:59:51.506839+09:00"
 }
