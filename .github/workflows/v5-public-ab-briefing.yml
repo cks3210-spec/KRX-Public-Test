@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > /tmp/v5-public-ab.py <<'PYCODE'
-          import csv, datetime as dt, hashlib, io, json, os, re, subprocess, sys, urllib.parse, urllib.request
+          import csv, datetime as dt, hashlib, io, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
           from collections import Counter
           from decimal import Decimal as D
           from pathlib import Path
@@ -47,7 +47,7 @@ jobs:
           REPO = 'cks3210-spec/KRX-Public-Test'
           STATUS = 'data/v5_full_research/latest_status.json'
           OUT = 'data/v5_public_ab_briefing/latest.json'
-          URL = 'https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo'
+          COLLECTOR = Path('.github/workflows/v5-official-market-date-collector.yml')
           MARKETS = {'KOSPI','KOSDAQ'}
           KST = ZoneInfo('Asia/Seoul')
 
@@ -78,12 +78,45 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*args,**kwargs): return None
 
+          def official_endpoint(source):
+              # Use the existing official collector as the single operation-address source.
+              # Permit only the FSC HTTPS stock price operation, with matching versions.
+              lines=re.findall(r'^\s*ENDPOINT\s*=\s*["\']([^"\']+)["\']\s*$',source,re.M)
+              need(len(lines)==1,'PUBLIC_API_OFFICIAL_ENDPOINT_UNRESOLVED')
+              endpoint=lines[0]
+              need(bool(re.fullmatch(r'https://apis\.data\.go\.kr/1160100/GetStockSecuritiesInfoService_(V[0-9]+)/getStockPriceInfo_\1',endpoint)),
+                   'PUBLIC_API_OFFICIAL_ENDPOINT_INVALID')
+              return endpoint
+
+          def safe_result_code(value):
+              code=str(value).strip()
+              return code if re.fullmatch('[0-9]{1,4}',code) else 'UNKNOWN'
+
+          def api_result(payload):
+              # Never log service messages, response body, request URL or query key.
+              need(isinstance(payload,dict),'PUBLIC_API_RESPONSE_SCHEMA_INVALID')
+              body=payload.get('response',payload)
+              need(isinstance(body,dict) and isinstance(body.get('header'),dict),'PUBLIC_API_RESPONSE_HEADER_INVALID')
+              code=safe_result_code(body['header'].get('resultCode'))
+              need(code in ('00','0'),'PUBLIC_API_RESULT_'+code)
+              need(isinstance(body.get('body'),dict),'PUBLIC_API_RESPONSE_BODY_INVALID')
+              return body['body']
+
+          def decode_public(data):
+              try:
+                  return json.loads(data.decode('utf-8-sig'))
+              except (UnicodeError, ValueError):
+                  # The gateway may return XML for an API error even when JSON is requested.
+                  # Extract only a short numeric diagnostic; never parse external XML entities.
+                  matches=re.findall(rb'<((?:[A-Za-z0-9_]+:)?(?:returnReasonCode|resultCode))>\s*([0-9]{1,4})\s*</\1>',data[:65536])
+                  codes=[code.decode('ascii') for _,code in matches if code not in (b'00',b'0')]
+                  raise Hold('PUBLIC_API_RESULT_'+codes[0] if len(set(codes))==1 else 'PUBLIC_API_NON_JSON_RESPONSE') from None
+
           def portal_rows(day, fetch_page):
               result={}; seen=set(); expected=None
               for page in range(1,11):
-                  payload=fetch_page(page); body=payload.get('response',payload)
-                  need(str(body['header']['resultCode']) in ('00','0'),'PUBLIC_API_RESULT_INVALID')
-                  b=body['body']; n=integer(b['totalCount']); size=integer(b['numOfRows'])
+                  b=api_result(fetch_page(page)); n=integer(b['totalCount']); size=integer(b['numOfRows'])
+                  need(n>0,'PUBLIC_API_NO_DATA_FOR_DATE')
                   need(integer(b['pageNo'])==page and 0<size<=1000 and 0<n<=size*10,'PUBLIC_API_PAGE_METADATA')
                   if expected is None: expected=(n,size)
                   need(expected==(n,size),'PUBLIC_API_CHANGED_DURING_READ')
@@ -105,16 +138,29 @@ jobs:
               need(expected is not None and len(seen)==expected[0],'PUBLIC_API_TOTAL_INCOMPLETE')
               return result
 
-          def market_fetcher(day,key):
+          def market_fetcher(day,key,endpoint,opener=None,sleep=time.sleep):
+              # No redirects or probing legacy paths. Retry only transient errors once.
+              opener=opener or urllib.request.build_opener(NoRedirect())
               def get(page):
                   q=urllib.parse.urlencode({'serviceKey':urllib.parse.unquote(key),'numOfRows':1000,'pageNo':page,'resultType':'json','basDt':day})
-                  try:
-                      req=urllib.request.Request(URL+'?'+q,headers={'Accept':'application/json'})
-                      with urllib.request.build_opener(NoRedirect()).open(req,timeout=35) as r: data=r.read(25_000_001)
-                      need(len(data)<=25_000_000,'PUBLIC_API_RESPONSE_TOO_LARGE')
-                      return json.loads(data.decode('utf-8-sig'))
-                  except Hold: raise
-                  except Exception: raise Hold('PUBLIC_API_UNAVAILABLE') from None
+                  req=urllib.request.Request(endpoint+'?'+q,headers={'Accept':'application/json'})
+                  for attempt in range(2):
+                      try:
+                          with opener.open(req,timeout=35) as r: data=r.read(25_000_001)
+                          need(len(data)<=25_000_000,'PUBLIC_API_RESPONSE_TOO_LARGE')
+                          return decode_public(data)
+                      except Hold: raise
+                      except urllib.error.HTTPError as exc:
+                          status=exc.code if type(exc.code) is int and 100<=exc.code<=599 else 0
+                          reason='PUBLIC_API_HTTP_'+str(status)
+                          transient=status in (408,429,500,502,503,504)
+                      except (urllib.error.URLError, TimeoutError, OSError):
+                          reason='PUBLIC_API_NETWORK_OR_TIMEOUT'
+                          transient=True
+                      except Exception:
+                          raise Hold('PUBLIC_API_TRANSPORT_ERROR') from None
+                      if not transient or attempt==1: raise Hold(reason) from None
+                      sleep(3)
               return get
 
           def publish_row(row, market, fsc, link):
@@ -189,7 +235,10 @@ jobs:
               link=json.loads(read_git(src,'data/v5_financial_m/filing_refresh/analysis_link.json'))
               need(link['filing_inventory_complete'] is True and link['filing_scanned_through']==day and not link.get('filing_refresh_error'),'DART_SOURCE_DATE_OR_INVENTORY_MISMATCH')
               fsc_key=os.environ.get('PUBLIC_DATA_API_KEY','').strip(); need(bool(fsc_key),'EXISTING_PUBLIC_DATA_KEY_UNAVAILABLE')
-              portal=portal_rows(day,market_fetcher(day,fsc_key)); counts=Counter(r['market'] for r in portal.values())
+              need(COLLECTOR.is_file(),'PUBLIC_API_OFFICIAL_COLLECTOR_MISSING')
+              endpoint=official_endpoint(COLLECTOR.read_text(encoding='utf-8-sig'))
+              print('PUBLIC_API_OPERATION',endpoint.rsplit('/',1)[1])
+              portal=portal_rows(day,market_fetcher(day,fsc_key,endpoint)); counts=Counter(r['market'] for r in portal.values())
               need(counts['KOSPI']>=500 and counts['KOSDAQ']>=1000 and len(portal)>=2000,'PUBLIC_MARKET_COVERAGE_INCOMPLETE')
               rows=[]
               for r in candidates:
@@ -228,6 +277,37 @@ jobs:
                   try: portal_rows(day,lambda _:payload(bad))
                   except Hold: pass
                   else: raise Hold('TEST_BAD_PORTAL_ACCEPTED')
+              # HTTP status and gateway-code tests: no real API call, no secret exposure.
+              endpoint=official_endpoint('ENDPOINT = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3"')
+              need(endpoint.endswith('/getStockPriceInfo_V3'),'TEST_ENDPOINT_OPERATION')
+              def reject(fn,reason):
+                  try: fn()
+                  except Hold as e: need(str(e)==reason,'TEST_EXPECTED_'+reason)
+                  else: raise Hold('TEST_DID_NOT_REJECT_'+reason)
+              reject(lambda:official_endpoint('ENDPOINT = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo"'),'PUBLIC_API_OFFICIAL_ENDPOINT_INVALID')
+              reject(lambda:official_endpoint('ENDPOINT = "https://example.invalid/secret"'),'PUBLIC_API_OFFICIAL_ENDPOINT_INVALID')
+              reject(lambda:official_endpoint(''),'PUBLIC_API_OFFICIAL_ENDPOINT_UNRESOLVED')
+              reject(lambda:api_result({'response':{'header':{'resultCode':'30','resultMsg':'private fixture'}}}),'PUBLIC_API_RESULT_30')
+              reject(lambda:decode_public(b'<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'),'PUBLIC_API_RESULT_30')
+              reject(lambda:decode_public(b'<html>private fixture</html>'),'PUBLIC_API_NON_JSON_RESPONSE')
+              class MockOpener:
+                  def __init__(self, sequence): self.sequence=iter(sequence); self.calls=0
+                  def open(self,req,timeout):
+                      self.calls+=1
+                      need(req.full_url.split('?')[0]==endpoint,'TEST_REQUEST_OPERATION')
+                      x=next(self.sequence)
+                      if type(x) is int: raise urllib.error.HTTPError(req.full_url,x,'private fixture',None,None)
+                      if isinstance(x,Exception): raise x
+                      return io.BytesIO(x)
+              for status in (401,403,404,302):
+                  mock=MockOpener([status]); reject(lambda:market_fetcher(day,'fixture-key',endpoint,mock,lambda _:None)(1),'PUBLIC_API_HTTP_'+str(status))
+                  need(mock.calls==1,'TEST_PERMANENT_ERROR_RETRIED')
+              mock=MockOpener([503,json.dumps(payload([item])).encode()])
+              need(portal_rows(day,market_fetcher(day,'fixture-key',endpoint,mock,lambda _:None))[c]==f and mock.calls==2,'TEST_TRANSIENT_RETRY')
+              mock=MockOpener([urllib.error.URLError('private fixture'),urllib.error.URLError('private fixture')])
+              reject(lambda:market_fetcher(day,'fixture-key',endpoint,mock,lambda _:None)(1),'PUBLIC_API_NETWORK_OR_TIMEOUT')
+              need(mock.calls==2,'TEST_NETWORK_RETRY_BOUND')
+              print('PUBLIC_API_ENDPOINT_AND_ERROR_TEST_PASS')
               print('PUBLIC_AB_SELF_TEST_PASS')
 
           if __name__=='__main__':
