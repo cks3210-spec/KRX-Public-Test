@@ -4,9 +4,9 @@
   "market_date": "20261224",
   "expected_market_date": "20261224",
   "evaluation_date_kst": "20261228",
-  "generated_kst": "2026-12-28T08:39:49.416515+09:00",
-  "source_commit": "d63644bfeec7690b2d23352bdadb4ecb18291248",
-  "run_id": "52189403636",
+  "generated_kst": "2026-12-28T22:00:34.799723+09:00",
+  "source_commit": "da1cbca926bb35ed8c77c6cf97544856e860224b",
+  "run_id": "52300093060",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -21,8 +21,8 @@
   "notes": [
     "Full scope aggregate only; provisional counts, annual research grades (including separately counted interim-share-unreported rows) and investment authorization are distinct."
   ],
-  "full_research_run_id": "52189275123",
-  "full_research_status_sha256": "61a5bafd73f35cc1139175f2bc85e2319374182e0ee02b119fe5ed6882460e58",
+  "full_research_run_id": "52299945399",
+  "full_research_status_sha256": "d07687c01ff01f7afca290b13b384f77c0087b3858bd5424623886e1c030667c",
   "market_rows": 2775,
   "research_grade_counts": {
     "B": 16,
@@ -98,13 +98,17 @@
     "market_date": "20261224",
     "state": "EVALUATED_REFERENCE_CLOSE_ONLY",
     "review_candidate_count": 4,
-    "price_condition_count": 0,
+    "price_condition_count": 2,
     "final_buy_review_count": 0,
     "approved_grade_counts": {},
     "review_states": {
-      "HOLD_PRICE_MODEL": 4
+      "HOLD_TRADING_RISK_EVIDENCE": 2,
+      "HOLD_PRICE_MODEL": 2
     },
-    "warning_counts": {},
+    "warning_counts": {
+      "INTERIM_SHARE_NUMBERS_UNREPORTED_ANNUAL_BASIS": 2,
+      "ONE_PERIOD_NONPOSITIVE_OPERATING_CASH_FLOW": 1
+    },
     "targeted_event_api_calls": 0,
     "targeted_event_api_calls_today": 0,
     "event_cache_state": "READY",
