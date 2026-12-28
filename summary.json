@@ -1,7 +1,7 @@
 {
-  "asof_utc": "2026-12-21T00:16:39+00:00",
-  "universe_date": "20261218",
-  "cycle": "2026-W52",
+  "asof_utc": "2026-12-28T00:45:37+00:00",
+  "universe_date": "20261224",
+  "cycle": "2026-W53",
   "latest_report_candidates": [
     [
       "2026",
@@ -25,15 +25,13 @@
     ]
   ],
   "universe_count": 1304,
-  "processed_this_universe": 1160,
-  "remaining": 144,
+  "processed_this_universe": 20,
+  "remaining": 1284,
   "verified_snapshot_count": 1278,
   "statuses": {
-    "UNCHANGED_FILING": 1077,
-    "CORP_CODE_MISSING_OR_SHARE_CLASS": 23,
-    "FINANCIAL_INCOMPLETE": 28,
-    "VERIFIED": 30,
-    "NO_AVAILABLE_COMPLETE_STATEMENT": 2
+    "UNCHANGED_FILING": 17,
+    "CORP_CODE_MISSING_OR_SHARE_CLASS": 2,
+    "FINANCIAL_INCOMPLETE": 1
   },
   "note": "Dynamic fiscal years; recent financial filing checks reduce redundant full statements; 90-day forced refresh; quarterly amounts may be cumulative; no investment ratings; no filing-date certification"
 }
