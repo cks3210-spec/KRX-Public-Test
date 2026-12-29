@@ -4,7 +4,7 @@
   "excluded_current_marketcap": [
     {
       "code": "192440",
-      "marketcap_krw": 75431841760,
+      "marketcap_krw": 75730227210,
       "name": "슈피겐코리아",
       "reason": "CURRENT_MARKETCAP_BELOW_100BN_KRW"
     }
@@ -13,7 +13,7 @@
   "investment_decisions_authorized": false,
   "matched_candidates": 137,
   "missing_or_ambiguous_candidates": 0,
-  "official_market_date": "20261228",
+  "official_market_date": "20261229",
   "official_per_pbr_verified": false,
   "research_candidates": 137,
   "research_grade_counts_asof_cohort": {
@@ -22,17 +22,17 @@
   },
   "research_market_date": "20261120",
   "source_sha256": {
-    "latest_market": "da87e9fcc85bcb7cd94733971681e944bc6ff05f7e4c3c6532ea0abdbe11786b",
-    "market_summary": "2195df5ca5fc2316f68dca19d3a0a802e53cdf658a209c23369f394d7a85f5cd",
+    "latest_market": "2093f8dad621e6a8db67ac37af9b60b41c675e7a8825960ffa1386fe2c97c46e",
+    "market_summary": "30a58029fc30f710dc5512bfa42f0f7ffb529b31a613d694b8eade8271d1867a",
     "research_candidates": "3070dac2c988c4b890b8b12415b9e189e70e70131c5f5e2aed3ded73aecf43ee"
   },
   "state": "RESEARCH_ONLY_FULL_JOIN_VERIFIED",
-  "technical_indicators_asof": "20261228",
+  "technical_indicators_asof": "20261229",
   "total_official_market_rows": 2775,
   "unadjusted_price_direction": {
-    "down": 25,
+    "down": 21,
     "flat": 1,
-    "up": 111
+    "up": 115
   },
   "version": "KRX_V5_R14_DAILY_OFFICIAL_PRICE_JOIN_V1",
   "warnings": [
