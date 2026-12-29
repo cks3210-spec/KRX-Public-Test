@@ -55,6 +55,7 @@ jobs:
           MARKETS = {'KOSPI','KOSDAQ'}
           KST = ZoneInfo('Asia/Seoul')
           BRIEFING_VERSION = 2
+          PRICE_BRIEFING_VERSION = 1
           MAX_TARGETED = 8
           SOURCE_ATTRIBUTION={'market':'금융위원회_주식시세정보 (공공데이터포털, KRX 제공)','market_url':'https://www.data.go.kr/data/15094808/openapi.do','financial':'금융감독원 OpenDART 공시','financial_url':'https://opendart.fss.or.kr/'}
           PUBLIC_BASE_FIELDS={'code','name','grade','score','reasons','financial_evidence_note','annual_filing_receipt','research_only'}
@@ -262,9 +263,121 @@ jobs:
                           'final_buy_review_count':sum(approved.values()),'approved_grade_counts':dict(approved),
                           'investment_authorized':False}
 
+          PRICE_RANGE_STATE='PEER_RANGE_RESEARCH_ONLY'
+          PRICE_MODEL_REASONS={
+              PRICE_RANGE_STATE:'동일 업종 PER·PBR 교차검증 연구가격 범위 산출',
+              'HOLD_VALUATION_MODEL_DISAGREEMENT':'PER·PBR 중앙 가격추정치 편차 기준 초과',
+              'HOLD_NONOVERLAPPING_MODEL_RANGES':'PER·PBR 추정가격 범위가 서로 겹치지 않음',
+              'HOLD_INSUFFICIENT_COMPARABLE_PEERS':'동일 기준 업종 비교종목 8개 미만',
+              'HOLD_PEER_TARGET_NOT_IN_REFERENCE':'비교 참조 대상 미확보',
+              'HOLD_SPECIAL_OR_UNKNOWN_SECTOR_MODEL':'특수 또는 미확인 업종 가격모델 보류',
+              'HOLD_SPECIAL_SECTOR_MODEL_REQUIRED':'별도 업종 모델 필요',
+              'HOLD_TARGET_ANNUAL_PERIOD_CHANGED':'연간 재무 비교 기준 변경',
+              'HOLD_NONPOSITIVE_EPS_OR_BPS':'EPS 또는 BPS 양수 근거 부족',
+              'HOLD_OTHER_PRICE_MODEL':'가격모델 필수 근거 확인 필요',
+              'HOLD_PRICE_EVIDENCE_MISMATCH':'저장된 가격 근거 정합성 미확인',
+          }
+          def whole_won(value):
+              need(type(value) in (int,str) and bool(re.fullmatch(r'[0-9]+(?:\.0+)?',str(value))),'PRICE_INVALID_WON')
+              n=int(D(str(value)))
+              need(0<n<=10**12,'PRICE_INVALID_WON')
+              return n
+
+          def valid_count(value):
+              need(type(value) is int and 0<=value<=100000,'PRICE_INVALID_PEER_COUNT')
+              return value
+
+          def price_hold(day):
+              return {'market_date':day,'state':'HOLD_PRICE_EVIDENCE_MISMATCH','reason':PRICE_MODEL_REASONS['HOLD_PRICE_EVIDENCE_MISMATCH'],
+                      'peer_count':None,'robust_peer_count':None,'reference_close_krw':None,'research_value_range_krw':None,
+                      'conditional_price_ceiling_krw':None,'buy_review_max_krw':None,
+                      'research_only':True,'investment_authorized':False}
+
+          def price_row(row,market,day,review):
+              # Only derived model results and a price independently matched to the public FSC source by
+              # verified_reference_row. No raw KIS flags, reference peer data, EPS/BPS or peer ratios.
+              out=price_hold(day)
+              r=row.get('annual_peer_price_research')
+              z=row.get('final_buy_review',{})
+              try:
+                  need(isinstance(r,dict) and isinstance(z,dict) and r.get('grade')==row['dart_verified_research']['verified_research_grade']
+                       and r.get('buy_signal') is False and r.get('final_grade') is None and row['market_date']==day
+                       and market['BAS_DD']==day and market['ISU_CD']==row['code'],'PRICE_ROW_IDENTITY')
+                  close=whole_won(str(market['TDD_CLSPRC']).replace(',',''))
+                  need(close==whole_won(str(row['dart_verified_research']['close_krw']).replace(',','')),'PRICE_REFERENCE_CLOSE_MISMATCH')
+                  state=r['state']
+                  need(isinstance(state,str),'PRICE_MODEL_STATE_INVALID')
+                  safe=state if state in PRICE_MODEL_REASONS else 'HOLD_OTHER_PRICE_MODEL'
+                  out.update(state=safe,reason=PRICE_MODEL_REASONS[safe],reference_close_krw=close)
+                  peer=r.get('comparable_peer_count',r.get('peer_count'))
+                  if peer is not None:
+                      peer=valid_count(peer)
+                      if 'peer_count' in r: need(valid_count(r['peer_count'])==peer,'PRICE_PEER_COUNT_MISMATCH')
+                      out['peer_count']=peer
+                  if state!=PRICE_RANGE_STATE:
+                      need(not review['price_condition_met'] and not review['approved_reference_close_only'],'PRICE_PASS_WITHOUT_MODEL')
+                      return out
+                  need(peer is not None and peer>=8 and r.get('price_status')=='CONDITIONAL_KRX_ANNUAL_PEER_BASIS_NOT_INDEPENDENTLY_REVIEWED','PRICE_MODEL_EVIDENCE_MISSING')
+                  lo,mid,hi=(whole_won(r[k]) for k in ('research_low_krw','research_mid_krw','research_high_krw'))
+                  ceiling=whole_won(r['indicative_price_ceiling_krw'])
+                  need(lo<=mid<=hi and ceiling<=lo and whole_won(r['reference_close_krw'])==close
+                       and type(r.get('below_indicative_ceiling')) is bool and r['below_indicative_ceiling']==(close<=ceiling),'PRICE_MODEL_RANGE_MISMATCH')
+                  out['research_value_range_krw']={'low':lo,'mid':mid,'high':hi}
+                  pr=z.get('price_review')
+                  if pr is not None:
+                      need(isinstance(pr,dict),'PRICE_ROBUST_EVIDENCE_INVALID')
+                      alln,matched=valid_count(pr.get('peer_count')),valid_count(pr.get('plausible_peer_count'))
+                      need(matched<=alln<=peer,'PRICE_ROBUST_PEER_COUNT_MISMATCH')
+                      out['robust_peer_count']=matched
+                      if pr.get('state') in ('PRICE_ROBUST_RESEARCH_ONLY','HOLD_PRICE_ABOVE_LIMIT') and 'indicative_ceiling_krw' in pr:
+                          limit=whole_won(pr['indicative_ceiling_krw'])
+                          need(matched>=8 and limit<=ceiling and (pr['state']=='PRICE_ROBUST_RESEARCH_ONLY')==(close<=limit)
+                               and review['price_condition_met']==(close<=limit),'PRICE_ROBUST_LIMIT_MISMATCH')
+                          out['conditional_price_ceiling_krw']=limit
+                          if review['approved_reference_close_only']:
+                              need(review['price_condition_met'] and z['state']==APPROVED,'PRICE_APPROVAL_MISMATCH')
+                              out['buy_review_max_krw']=limit
+                  if review['price_condition_met']:
+                      need(out['conditional_price_ceiling_krw'] is not None,'PRICE_PASS_WITHOUT_ROBUST_CEILING')
+                  if review['approved_reference_close_only']:
+                      need(out['buy_review_max_krw'] is not None,'PRICE_APPROVAL_WITHOUT_LIMIT')
+                  return out
+              except (Hold,KeyError,ValueError,TypeError,ArithmeticError):
+                  return price_hold(day)
+
+          def price_details(candidates,market,day,reviews,st):
+              # Match every candidate's raw model-state count to the exact stored status before extracting.
+              cnt=st.get('stage_counts',{}).get('annual_peer_daily_price_states')
+              states=[r['annual_peer_price_research'].get('state') if isinstance(r.get('annual_peer_price_research'),dict) else None for r in candidates]
+              if not isinstance(cnt,dict) or not all(isinstance(x,str) for x in states) or dict(Counter(states))!=cnt:
+                  return {r['code']:price_hold(day) for r in candidates}
+              return {r['code']:price_row(r,market[r['code']],day,reviews[r['code']]) for r in candidates}
+
+          def price_output_current(x,day):
+              if not isinstance(x,dict) or x.get('market_date')!=day or x.get('research_only') is not True or x.get('investment_authorized') is not False:
+                  return False
+              if set(x)!=set(price_hold(day)) or x.get('state') not in PRICE_MODEL_REASONS or x.get('reason')!=PRICE_MODEL_REASONS[x['state']]:
+                  return False
+              try:
+                  for k in ('peer_count','robust_peer_count'):
+                      if x[k] is not None: valid_count(x[k])
+                  for k in ('reference_close_krw','conditional_price_ceiling_krw','buy_review_max_krw'):
+                      if x[k] is not None: whole_won(x[k])
+                  v=x['research_value_range_krw']
+                  if v is not None:
+                      if not isinstance(v,dict) or set(v)!={'low','mid','high'} or not whole_won(v['low'])<=whole_won(v['mid'])<=whole_won(v['high']):return False
+                  if x['state']==PRICE_RANGE_STATE:
+                      if v is None or x['reference_close_krw'] is None or x['peer_count'] is None or x['peer_count']<8:return False
+                  elif v is not None or x['conditional_price_ceiling_krw'] is not None or x['buy_review_max_krw'] is not None:return False
+                  if x['conditional_price_ceiling_krw'] is not None and (x['conditional_price_ceiling_krw']>v['low'] or x['robust_peer_count'] is None or x['robust_peer_count']<8):return False
+                  if x['buy_review_max_krw'] is not None and (x['buy_review_max_krw']!=x['conditional_price_ceiling_krw'] or x['reference_close_krw']>x['buy_review_max_krw']):return False
+                  return True
+              except (Hold,TypeError,KeyError,ValueError):return False
+
           def already_current(report,raw,st,expected):
               if not isinstance(report,dict) or report.get('schema')!='V5_PUBLIC_DART_AB_BRIEFING_V1' or report.get('briefing_version')!=BRIEFING_VERSION:
                   return False
+              if report.get('price_briefing_version')!=PRICE_BRIEFING_VERSION: return False
               if report.get('state')!=('PUBLIC_RESEARCH_BRIEFING_READY' if st.get('market_date')==expected else 'HISTORICAL_RESEARCH_BRIEFING_READY'): return False
               if report.get('research_status_sha256')!=hashlib.sha256(raw).hexdigest() or report.get('research_run_id')!=st.get('run_id') or report.get('market_date')!=st.get('market_date') or report.get('expected_market_date')!=expected:
                   return False
@@ -277,6 +390,9 @@ jobs:
                   return False
               if len({x.get('code') for x in rows})!=len(rows) or dict(Counter(x.get('grade') for x in rows))!=st['stage_counts']['dart_verified_research_grade_counts']:
                   return False
+              if not all(price_output_current(x.get('price_research'),st['market_date']) and
+                         (x['price_research']['buy_review_max_krw'] is None or x['final_review']['approved_reference_close_only'])
+                         for x in rows): return False
               summary=st['final_buy_review']; current=report.get('final_review_summary',{})
               if not isinstance(current,dict): return False
               approvals=Counter(x['grade'] for x in rows if x['final_review']['approved_reference_close_only'])
@@ -435,15 +551,20 @@ jobs:
                   for r in candidates:
                       c=r['code']; need(c in market and c in portal,'PUBLIC_CANDIDATE_NOT_MATCHED')
                       rows.append(publish_row(r,market[c],portal[c],link))
-              for z in rows: z['final_review']=reviews[z['code']]
+              # Run only after public-source candidate identity and reference close have been verified.
+              prices=price_details(candidates,market,day,reviews,st)
+              for z in rows:
+                  z['final_review']=reviews[z['code']]
+                  z['price_research']=prices[z['code']]
+              print('PUBLIC_AB_PRICE_RESEARCH_VALIDATED','RANGES',sum(x['research_value_range_krw'] is not None for x in prices.values()),'BUY_REVIEW_LIMITS',sum(x['buy_review_max_krw'] is not None for x in prices.values()))
               need(len({r['code'] for r in rows})==len(rows),'DUPLICATE_PUBLIC_CANDIDATE')
-              report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','briefing_version':BRIEFING_VERSION,'market_date':day,'expected_market_date':expected,
+              report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','briefing_version':BRIEFING_VERSION,'price_briefing_version':PRICE_BRIEFING_VERSION,'market_date':day,'expected_market_date':expected,
                       'state':'PUBLIC_RESEARCH_BRIEFING_READY' if day==expected else 'HISTORICAL_RESEARCH_BRIEFING_READY',
                       'generated_kst':now.isoformat(),'research_run_id':st['run_id'],'research_status_sha256':hashlib.sha256(raw).hexdigest(),
                       'grade_counts':grade_counts,'public_source_scope':fetch_mode,'final_review_summary':public_final_summary,
                       'candidates':sorted(rows,key=lambda r:(not r['final_review']['approved_reference_close_only'],r['grade'],-r['score'],r['code'])),
                       'source_attribution':SOURCE_ATTRIBUTION,
-                      'note':'기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 최종 매수 검토는 자체 판단 결과이며 직전 거래일 종가 기준(투자실행 승인·자동주문 아님). KIS 또는 KRX 원본 수치·비공개 위험지표·개별 가격범위는 미공개.',
+                      'note':'기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 최종 매수 검토는 자체 판단 결과이며 직전 거래일 종가 기준(투자실행 승인·자동주문 아님). 가격은 공공데이터포털과 일치 검증된 기준일 종가 및 기존 연간 업종 비교모델의 자체 산출 연구가격 범위·최종 보수적 가격상한만 표시. 독립 검토된 적정가격 또는 실시간 투자 승인이 아님. KIS/KRX 원본 자료, 비교종목별 원본 또는 위험지표는 미공개.',
                       'investment_authorized':False}
               if prior_commit:
                   report['prior_publication_commit']=prior_commit
@@ -534,6 +655,9 @@ jobs:
               fixture_status={'market_date':day,'run_id':'123','stage_counts':{'dart_verified_research_grade_counts':{'A':2,'B':2}},'final_buy_review':summary}
               fixture_raw=json.dumps(fixture_status).encode()
               fixture_report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','briefing_version':BRIEFING_VERSION,'market_date':day,'expected_market_date':day,'state':'PUBLIC_RESEARCH_BRIEFING_READY','research_run_id':'123','research_status_sha256':hashlib.sha256(fixture_raw).hexdigest(),'investment_authorized':False,'final_review_summary':ss,'candidates':[{'code':x['code'],'name':'fixture','grade':x['dart_verified_research']['verified_research_grade'],'score':85 if x['dart_verified_research']['verified_research_grade']=='A' else 70,'research_only':True,'final_review':rr[x['code']]} for x in review_rows]}
+              need(not already_current(fixture_report,fixture_raw,fixture_status,day),'TEST_UPGRADE_PRIOR_VERSION')
+              fixture_report['price_briefing_version']=PRICE_BRIEFING_VERSION
+              for a in fixture_report['candidates']: a['price_research']=price_hold(day)
               need(already_current(fixture_report,fixture_raw,fixture_status,day),'TEST_REUSE_CURRENT')
               need(not already_current(fixture_report,fixture_raw+b' ',fixture_status,day),'TEST_NO_REUSE_CHANGED_STATUS')
               cache_st={'market_date':day,'run_id':'saved-run','stage_counts':{'dart_verified_research_grade_counts':{'A':1}}}
@@ -545,6 +669,28 @@ jobs:
               reject(lambda:reuse_prior_rows({**prior,'market_date':'20261223'},cache_raw,cache_st,[row],{c:m},l),'PRIOR_PUBLICATION_STATUS_MISMATCH')
               altered={**prior,'candidates':[{**prior['candidates'][0],'score':85}]}
               reject(lambda:reuse_prior_rows(altered,cache_raw,cache_st,[row],{c:m},l),'PRIOR_PUBLICATION_REASON_MISMATCH')
+              # Real schema-shaped, synthetic price evidence: valid upper price only for final pass.
+              px={'grade':'B','buy_signal':False,'final_grade':None,'state':PRICE_RANGE_STATE,
+                  'price_status':'CONDITIONAL_KRX_ANNUAL_PEER_BASIS_NOT_INDEPENDENTLY_REVIEWED',
+                  'comparable_peer_count':18,'peer_count':18,'research_low_krw':'13000','research_mid_krw':'15000','research_high_krw':'18000',
+                  'indicative_price_ceiling_krw':12000,'reference_close_krw':10000,'below_indicative_ceiling':True,'raw_fixture':'DO_NOT_EXPOSE'}
+              z={'state':APPROVED,'price_review':{'state':'PRICE_ROBUST_RESEARCH_ONLY','peer_count':15,'plausible_peer_count':9,'indicative_ceiling_krw':11500,'raw_fixture':'DO_NOT_EXPOSE'}}
+              sample={'code':c,'market_date':day,'dart_verified_research':{'verified_research_grade':'B','close_krw':'10000'},'annual_peer_price_research':px,'final_buy_review':z}
+              yes={'price_condition_met':True,'approved_reference_close_only':True}
+              no={'price_condition_met':False,'approved_reference_close_only':False}
+              a=price_row(sample,m,day,yes)
+              need(a['buy_review_max_krw']==11500 and a['research_value_range_krw']=={'low':13000,'mid':15000,'high':18000} and price_output_current(a,day) and 'DO_NOT_EXPOSE' not in json.dumps(a),'TEST_PRICE_APPROVED')
+              capital=price_row({**sample,'final_buy_review':{**z,'state':'HOLD_MATERIAL_CAPITAL_EVENT'}},m,day,{**yes,'approved_reference_close_only':False})
+              need(capital['conditional_price_ceiling_krw']==11500 and capital['buy_review_max_krw'] is None,'TEST_PRICE_NOT_CAPITAL_APPROVED')
+              bad=price_row({**sample,'annual_peer_price_research':{**px,'state':'HOLD_VALUATION_MODEL_DISAGREEMENT'}},m,day,no)
+              need(bad['state']=='HOLD_VALUATION_MODEL_DISAGREEMENT' and bad['research_value_range_krw'] is None and bad['buy_review_max_krw'] is None,'TEST_PRICE_MODEL_DISAGREEMENT')
+              for change in ({'research_low_krw':'20000'},{'peer_count':7},{'reference_close_krw':9999},{'indicative_price_ceiling_krw':18000}):
+                  need(price_row({**sample,'annual_peer_price_research':{**px,**change}},m,day,yes)==price_hold(day),'TEST_PRICE_INVALID_SOURCE')
+              need(price_row({**sample,'final_buy_review':{**z,'price_review':{'state':'PRICE_ROBUST_RESEARCH_ONLY','peer_count':15,'plausible_peer_count':7,'indicative_ceiling_krw':11500}}},m,day,yes)==price_hold(day),'TEST_PRICE_INSUFFICIENT_ROBUST_PEERS')
+              need(price_details([sample],{c:m},day,{c:yes},{'stage_counts':{'annual_peer_daily_price_states':{PRICE_RANGE_STATE:1}}})[c]==a,'TEST_PRICE_AGGREGATE_MATCH')
+              need(price_details([sample],{c:m},day,{c:yes},{'stage_counts':{'annual_peer_daily_price_states':{PRICE_RANGE_STATE:2}}})[c]==price_hold(day),'TEST_PRICE_AGGREGATE_MISMATCH')
+              print('PUBLIC_AB_PRICE_LINK_AND_HOLD_TEST_PASS')
+
               print('PUBLIC_AB_EXACT_PRIOR_REUSE_TEST_PASS')
               print('PUBLIC_AB_TARGET_AND_FINAL_REVIEW_TEST_PASS')
               print('PUBLIC_API_ENDPOINT_AND_ERROR_TEST_PASS')
