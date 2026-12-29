@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
   "state": "RESEARCH_BRIEFING_READY_ACTIONS_WITHHELD",
-  "market_date": "20261228",
-  "expected_market_date": "20261228",
-  "evaluation_date_kst": "20261229",
-  "generated_kst": "2026-12-29T08:39:49.809585+09:00",
-  "source_commit": "950337a6c569cf5b2499da13145c6283c10de3cd",
-  "run_id": "52410112273",
+  "market_date": "20261229",
+  "expected_market_date": "20261229",
+  "evaluation_date_kst": "20261230",
+  "generated_kst": "2026-12-30T08:45:42.231119+09:00",
+  "source_commit": "b9d25a1fe36d369dd581ee6ac22b54df3b1dd7e4",
+  "run_id": "52639473423",
   "candidates": [],
   "verified_fair_prices": 0,
   "final_buy_signals": 0,
@@ -21,105 +21,108 @@
   "notes": [
     "Full scope aggregate only; provisional counts, annual research grades (including separately counted interim-share-unreported rows) and investment authorization are distinct."
   ],
-  "full_research_run_id": "52409925333",
-  "full_research_status_sha256": "9434c3aba7283a6f411df2fb182e6a863aeef969554de1001611eea6ea8e9d67",
+  "full_research_run_id": "52639248796",
+  "full_research_status_sha256": "970d6ce145edd9e37e430b16c125a1861f3d426683819b568dfc4eec8d888ff2",
   "market_rows": 2775,
   "research_grade_counts": {
-    "B": 17,
-    "A": 7
+    "B": 20,
+    "A": 9
   },
   "same_date_complete_kis": true,
   "share_evidence": {
-    "planned_tasks": 318,
-    "cached_tasks": 26,
-    "pending_tasks": 285,
-    "cached_interim_numbers_not_reported_tasks": 7,
-    "cached_positive_evidence_tasks": 25,
+    "planned_tasks": 446,
+    "cached_tasks": 33,
+    "pending_tasks": 404,
+    "cached_interim_numbers_not_reported_tasks": 9,
+    "cached_positive_evidence_tasks": 32,
     "cached_no_weighted_rows_tasks": 1,
-    "retry_cooldown_tasks": 95,
+    "retry_cooldown_tasks": 75,
     "stocks_all_planned_tasks_cached": 0,
     "plan_states": {
-      "SHARE_EVIDENCE_PLANNED": 61,
-      "EXCLUDED_MARKET_CAP": 1448,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 58,
+      "SHARE_EVIDENCE_PLANNED": 97,
+      "EXCLUDED_MARKET_CAP": 1434,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_DISCLOSURE_OR_IDENTITY": 28,
-      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 24,
-      "HOLD_CORP_OR_BASIS_MISSING": 1134,
-      "HOLD_FILING_RECEIPT_MISSING": 16,
-      "HOLD_CLASS_EVIDENCE_MISSING": 6
+      "HOLD_CORP_OR_BASIS_MISSING": 1132,
+      "SHARE_EVIDENCE_PARTIAL_PERIOD_PLAN": 8,
+      "HOLD_CLASS_EVIDENCE_MISSING": 6,
+      "HOLD_FILING_RECEIPT_MISSING": 13
     },
     "share_counts_independently_verified": false,
     "financial_api_calls": 0
   },
   "dart_verified_research": {
     "state": "DART_RESEARCH_GRADE_EVALUATED",
-    "verified_research_ab_count": 4,
+    "verified_research_ab_count": 5,
     "full_interim_share_evidence_ab_count": 1,
-    "interim_share_unreported_ab_count": 3,
+    "interim_share_unreported_ab_count": 4,
     "grade_counts": {
       "A": 2,
-      "B": 2
+      "B": 3
     },
     "validation_states": {
-      "HOLD_COMMON_TOTAL_SHARE_PROOF": 29,
-      "EXCLUDED_MARKET_CAP": 1448,
-      "DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED": 3,
+      "HOLD_COMMON_TOTAL_SHARE_PROOF": 46,
+      "EXCLUDED_MARKET_CAP": 1434,
+      "DART_ANNUAL_SOURCE_RESEARCH_AB_INTERIM_UNREPORTED": 4,
       "DART_ANNUAL_BASIC_EPS_NONPOSITIVE": 18,
-      "HOLD_DART_ANNUAL_RECEIPT": 1192,
-      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 58,
+      "HOLD_DART_ANNUAL_RECEIPT": 1199,
+      "HOLD_OLDER_NONCOMMON_CLASS_EVIDENCE": 57,
       "HOLD_REPORTED_BASIC_EPS_MISSING": 2,
-      "HOLD_LATEST_INTERIM_RECEIPT": 13,
+      "HOLD_ANNUAL_KRX_CONTINUITY_WITH_INTERIM_UNREPORTED": 5,
       "HOLD_CLASS_EVIDENCE_MISSING": 6,
-      "HOLD_ANNUAL_KRX_CONTINUITY_WITH_INTERIM_UNREPORTED": 4,
+      "HOLD_BASIC_EPS_UNIT_OR_VALUE": 1,
+      "HOLD_LATEST_INTERIM_RECEIPT": 1,
       "DART_SOURCE_VALIDATED_RESEARCH_AB": 1,
       "HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION": 1
     },
     "reported_eps_states": {
-      "DART_ANNUAL_BASIC_EPS_POSITIVE": 51,
+      "DART_ANNUAL_BASIC_EPS_POSITIVE": 58,
       "DART_ANNUAL_BASIC_EPS_NONPOSITIVE": 18,
-      "HOLD_REPORTED_BASIC_EPS_MISSING": 2
+      "HOLD_REPORTED_BASIC_EPS_MISSING": 2,
+      "HOLD_BASIC_EPS_UNIT_OR_VALUE": 1
     },
     "bps_states": {
-      "ANNUAL_DIAGNOSTIC_HOLD_ANNUAL_SHARE_PROOF": 42,
-      "HOLD_COMMON_TOTAL_SHARE_PROOF": 29,
-      "ANNUAL_DIAGNOSTIC_ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY": 9,
-      "DART_ANNUAL_BPS_AND_KRX_CAP_RECONCILED": 4,
-      "HOLD_ANNUAL_KRX_CONTINUITY_WITH_INTERIM_UNREPORTED": 4,
+      "ANNUAL_DIAGNOSTIC_HOLD_ANNUAL_SHARE_PROOF": 48,
+      "HOLD_COMMON_TOTAL_SHARE_PROOF": 46,
+      "ANNUAL_DIAGNOSTIC_ANNUAL_BASIS_ARITHMETIC_RESEARCH_ONLY": 10,
+      "DART_ANNUAL_BPS_AND_KRX_CAP_RECONCILED": 5,
+      "HOLD_ANNUAL_KRX_CONTINUITY_WITH_INTERIM_UNREPORTED": 5,
       "HOLD_KRX_LISTED_CAP_SHARE_RECONCILIATION": 1
     },
     "kis_comparison_states": {
       "KIS_BASIS_UNKNOWN_OR_NUMERIC_DIFFERENCE": 2,
-      "KIS_NUMERIC_CORROBORATION_ONLY": 2
+      "KIS_NUMERIC_CORROBORATION_ONLY": 3
     },
     "investment_decisions_authorized": false
   },
   "final_buy_review": {
     "schema": "FINAL_BUY_REVIEW_V1",
-    "market_date": "20261228",
+    "market_date": "20261229",
     "state": "EVALUATED_REFERENCE_CLOSE_ONLY",
-    "review_candidate_count": 4,
-    "price_condition_count": 2,
+    "review_candidate_count": 5,
+    "price_condition_count": 1,
     "final_buy_review_count": 1,
     "approved_grade_counts": {
       "B": 1
     },
     "review_states": {
-      "HOLD_MATERIAL_CAPITAL_EVENT": 1,
+      "HOLD_PRICE_SENSITIVITY": 1,
       "HOLD_PRICE_MODEL": 2,
-      "BUY_REVIEW_APPROVED_REFERENCE_CLOSE_ONLY": 1
+      "BUY_REVIEW_APPROVED_REFERENCE_CLOSE_ONLY": 1,
+      "HOLD_PRICE_ABOVE_LIMIT": 1
     },
     "warning_counts": {
       "INTERIM_SHARE_NUMBERS_UNREPORTED_ANNUAL_BASIS": 2,
       "ONE_PERIOD_NONPOSITIVE_OPERATING_CASH_FLOW": 1
     },
-    "targeted_event_api_calls": 2,
-    "targeted_event_api_calls_today": 2,
+    "targeted_event_api_calls": 1,
+    "targeted_event_api_calls_today": 1,
     "event_cache_state": "READY",
     "investment_authorized": false,
     "order_enabled": false,
     "intraday_prices_verified": false
   },
   "final_buy_review_performance_counts": {
-    "PENDING_ENTRY": 3
+    "PENDING_ENTRY": 6
   }
 }
