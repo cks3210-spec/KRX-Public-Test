@@ -1,0 +1,83 @@
+{
+  "schema": "V5_PUBLIC_DART_AB_BRIEFING_V1",
+  "market_date": "20261228",
+  "expected_market_date": "20261228",
+  "state": "PUBLIC_RESEARCH_BRIEFING_READY",
+  "generated_kst": "2026-12-29T22:10:02.265255+09:00",
+  "research_run_id": "52409925333",
+  "research_status_sha256": "9434c3aba7283a6f411df2fb182e6a863aeef969554de1001611eea6ea8e9d67",
+  "grade_counts": {
+    "B": 2,
+    "A": 2
+  },
+  "candidates": [
+    {
+      "code": "264450",
+      "name": "유비쿼스",
+      "grade": "A",
+      "score": 100,
+      "reasons": {
+        "roe": "ROE 12% 이상",
+        "owner_equity_leverage": "자기자본 대비 부채 80% 이하",
+        "ttm_profit": "최근 12개월 순이익이 연간 순이익 이상",
+        "valuation": "연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하"
+      },
+      "financial_evidence_note": "중간기 주식수 미공시: 연간 자료 기준, 별도 확인 필요",
+      "annual_filing_receipt": "20260310002770",
+      "research_only": true
+    },
+    {
+      "code": "264660",
+      "name": "씨앤지하이테크",
+      "grade": "A",
+      "score": 100,
+      "reasons": {
+        "roe": "ROE 12% 이상",
+        "owner_equity_leverage": "자기자본 대비 부채 80% 이하",
+        "ttm_profit": "최근 12개월 순이익이 연간 순이익 이상",
+        "valuation": "연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하"
+      },
+      "financial_evidence_note": "중간기 주식수 미공시: 연간 자료 기준, 별도 확인 필요",
+      "annual_filing_receipt": "20260706000269",
+      "research_only": true
+    },
+    {
+      "code": "000050",
+      "name": "경방",
+      "grade": "B",
+      "score": 75,
+      "reasons": {
+        "roe": "ROE 8% 미만",
+        "owner_equity_leverage": "자기자본 대비 부채 80% 이하",
+        "ttm_profit": "최근 12개월 순이익이 연간 순이익 이상",
+        "valuation": "연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하"
+      },
+      "financial_evidence_note": "중간기 주식수 미공시: 연간 자료 기준, 별도 확인 필요",
+      "annual_filing_receipt": "20260318000486",
+      "research_only": true
+    },
+    {
+      "code": "037460",
+      "name": "삼지전자",
+      "grade": "B",
+      "score": 75,
+      "reasons": {
+        "roe": "ROE 12% 이상",
+        "owner_equity_leverage": "자기자본 대비 부채 150% 초과",
+        "ttm_profit": "최근 12개월 순이익이 연간 순이익 이상",
+        "valuation": "연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하"
+      },
+      "financial_evidence_note": "중간기 주식수 증빙도 확보",
+      "annual_filing_receipt": "20260317000862",
+      "research_only": true
+    }
+  ],
+  "source_attribution": {
+    "market": "금융위원회_주식시세정보 (공공데이터포털, KRX 제공)",
+    "market_url": "https://www.data.go.kr/data/15094808/openapi.do",
+    "financial": "금융감독원 OpenDART 공시",
+    "financial_url": "https://opendart.fss.or.kr/"
+  },
+  "note": "기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 연구등급이며 최종 매수 승인이나 적정가격이 아님. KIS 또는 KRX 원본 수치 미공개.",
+  "investment_authorized": false
+}
