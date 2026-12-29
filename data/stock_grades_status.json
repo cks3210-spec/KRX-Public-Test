@@ -1,22 +1,21 @@
 {
-  "generated_at_utc": "2026-12-24T03:33:07.008178+00:00",
+  "generated_at_utc": "2026-12-29T05:03:47.122142+00:00",
   "price_snapshot_dates": [
-    "20261223"
+    "20261228"
   ],
-  "technical_rows": 1336,
-  "annual_rows": 36,
-  "latest_report_rows": 36,
+  "technical_rows": 1327,
+  "annual_rows": 35,
+  "latest_report_rows": 35,
   "v4_screen_rows": 6,
-  "grade_A": 2,
-  "grade_B": 1,
+  "grade_A": 3,
+  "grade_B": 0,
   "v4_graded": 0,
   "excluded_by_reason": {
-    "latest_earnings_not_profitable_and_growing": 7,
     "latest_report_incomplete": 23,
-    "debt_ratio_above_150": 2,
-    "annual_valuation_threshold_failed": 1,
-    "annual_data_missing_or_stale": 4,
-    "no_eligible_screen": 1296
+    "latest_earnings_not_profitable_and_growing": 7,
+    "annual_data_missing_or_stale": 8,
+    "no_eligible_screen": 1285,
+    "debt_ratio_above_150": 1
   },
   "disclaimer": "Preliminary only. Latest filed report YTD comparisons, 2025 annual valuation estimates, no validated institutional/foreign flow. Newer provisional disclosures require review."
 }
