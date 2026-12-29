@@ -9,6 +9,10 @@ name: KRX v5 Public A-B Research Briefing
         default: verify
   schedule:
     - cron: '50 4 * * 1-5' # 13:50 KST; FSC prices available after 13:00
+  workflow_run:
+    workflows: ['KRX v5 Stage 10 Briefing Integration']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: write
 concurrency:
@@ -16,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   briefing:
-    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'cks3210-spec/KRX-Public-Test' && (((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -50,6 +54,8 @@ jobs:
           COLLECTOR = Path('.github/workflows/v5-official-market-date-collector.yml')
           MARKETS = {'KOSPI','KOSDAQ'}
           KST = ZoneInfo('Asia/Seoul')
+          BRIEFING_VERSION = 2
+          MAX_TARGETED = 8
 
           class Hold(Exception): pass
 
@@ -112,6 +118,54 @@ jobs:
                   codes=[code.decode('ascii') for _,code in matches if code not in (b'00',b'0')]
                   raise Hold('PUBLIC_API_RESULT_'+codes[0] if len(set(codes))==1 else 'PUBLIC_API_NON_JSON_RESPONSE') from None
 
+          def public_quote(r):
+              market=str(r.get('mrktCtg') or r.get('mrktCls') or '').strip().upper()
+              market={'유가증권':'KOSPI','유가증권시장':'KOSPI','코스피':'KOSPI','코스닥':'KOSDAQ','코넥스':'KONEX'}.get(market,market)
+              if market=='KONEX': return None
+              need(market in MARKETS,'PUBLIC_API_MARKET_INVALID')
+              name=r.get('itmsNm'); need(isinstance(name,str),'PUBLIC_API_NAME_INVALID')
+              name=name.strip(); need(0<len(name)<=100 and not any(ord(ch)<32 for ch in name),'PUBLIC_API_NAME_INVALID')
+              price=integer(r['clpr']); cap=integer(r['mrktTotAmt']); shares=integer(r['lstgStCnt'])
+              need(price>0 and shares>0 and price*shares==cap,'PUBLIC_API_SHARE_CAP_MISMATCH')
+              return {'market':market,'name':name,'price':price,'cap':cap,'shares':shares}
+
+          def targeted_quote(day,code,payload):
+              # The documented likeSrtnCd supports the source's optional A prefix.
+              # Accept only the exact normalized six-character code and same session.
+              b=api_result(payload); n=integer(b['totalCount']); size=integer(b['numOfRows'])
+              need(integer(b['pageNo'])==1 and 0<size<=20,'PUBLIC_API_TARGET_PAGE_METADATA')
+              need(n>0,'PUBLIC_API_TARGET_NO_DATA')
+              need(n<=size,'PUBLIC_API_TARGET_FILTER_NOT_HONORED')
+              items=b.get('items') or {}; rows=items.get('item',[]) if isinstance(items,dict) else []
+              if isinstance(rows,dict): rows=[rows]
+              need(isinstance(rows,list) and len(rows)==n,'PUBLIC_API_TARGET_INCOMPLETE')
+              seen=set(); matched=[]
+              for r in rows:
+                  need(isinstance(r,dict) and r.get('basDt')==day,'PUBLIC_API_DATE_MISMATCH')
+                  c=code6(r['srtnCd']); need(c not in seen,'PUBLIC_API_DUPLICATE_CODE'); seen.add(c)
+                  if c==code:
+                      v=public_quote(r); need(v is not None,'PUBLIC_API_TARGET_MARKET_INVALID'); matched.append(v)
+              need(len(matched)==1,'PUBLIC_API_TARGET_EXACT_CODE_NOT_FOUND')
+              return matched[0]
+
+          def fetch_candidates(day,codes,fetch_factory):
+              codes=sorted(set(codes))
+              need(all(isinstance(c,str) and re.fullmatch('[0-9A-Z]{6}',c) for c in codes),'PUBLIC_API_CANDIDATE_CODE_INVALID')
+              if not codes: return {},'NO_CANDIDATES'
+              if len(codes)<=MAX_TARGETED:
+                  try:
+                      rows={c:targeted_quote(day,c,fetch_factory(c)(1)) for c in codes}
+                      return rows,'CANDIDATE_ONLY'
+                  except Hold as e:
+                      # Only the proven filter-unsupported case can fall back to the
+                      # existing complete-market path. Network errors never cause
+                      # several larger calls or bypass public verification.
+                      if str(e)!='PUBLIC_API_TARGET_FILTER_NOT_HONORED': raise
+              all_rows=portal_rows(day,fetch_factory(None)); counts=Counter(r['market'] for r in all_rows.values())
+              need(counts['KOSPI']>=500 and counts['KOSDAQ']>=1000 and len(all_rows)>=2000,'PUBLIC_MARKET_COVERAGE_INCOMPLETE')
+              need(all(c in all_rows for c in codes),'PUBLIC_CANDIDATE_NOT_MATCHED')
+              return {c:all_rows[c] for c in codes},'COMPLETE_MARKET_FALLBACK'
+
           def portal_rows(day, fetch_page):
               result={}; seen=set(); expected=None
               for page in range(1,11):
@@ -126,23 +180,20 @@ jobs:
                   for r in rows:
                       need(r['basDt']==day,'PUBLIC_API_DATE_MISMATCH')
                       c=code6(r['srtnCd']); need(c not in seen,'PUBLIC_API_DUPLICATE_CODE'); seen.add(c)
-                      market=str(r.get('mrktCtg') or r.get('mrktCls') or '').strip().upper()
-                      market={'유가증권':'KOSPI','유가증권시장':'KOSPI','코스피':'KOSPI','코스닥':'KOSDAQ','코넥스':'KONEX'}.get(market,market)
-                      if market=='KONEX': continue
-                      need(market in MARKETS,'PUBLIC_API_MARKET_INVALID')
-                      name=str(r.get('itmsNm','')).strip(); need(0<len(name)<=100 and not any(ord(ch)<32 for ch in name),'PUBLIC_API_NAME_INVALID')
-                      price=integer(r['clpr']); cap=integer(r['mrktTotAmt']); shares=integer(r['lstgStCnt'])
-                      need(price>0 and shares>0 and price*shares==cap,'PUBLIC_API_SHARE_CAP_MISMATCH')
-                      result[c]={'market':market,'name':name,'price':price,'cap':cap,'shares':shares}
+                      v=public_quote(r)
+                      if v is not None: result[c]=v
                   if page*size>=n: break
               need(expected is not None and len(seen)==expected[0],'PUBLIC_API_TOTAL_INCOMPLETE')
               return result
 
-          def market_fetcher(day,key,endpoint,opener=None,sleep=time.sleep):
+          def market_fetcher(day,key,endpoint,opener=None,sleep=time.sleep,code=None):
               # No redirects or probing legacy paths. Retry only transient errors once.
               opener=opener or urllib.request.build_opener(NoRedirect())
               def get(page):
-                  q=urllib.parse.urlencode({'serviceKey':urllib.parse.unquote(key),'numOfRows':1000,'pageNo':page,'resultType':'json','basDt':day})
+                  params={'serviceKey':urllib.parse.unquote(key),'numOfRows':20 if code is not None else 1000,'pageNo':page,'resultType':'json','basDt':day}
+                  if code is not None:
+                      need(bool(re.fullmatch('[0-9A-Z]{6}',code)),'PUBLIC_API_CANDIDATE_CODE_INVALID'); params['likeSrtnCd']=code
+                  q=urllib.parse.urlencode(params)
                   req=urllib.request.Request(endpoint+'?'+q,headers={'Accept':'application/json'})
                   for attempt in range(2):
                       try:
@@ -162,6 +213,73 @@ jobs:
                       if not transient or attempt==1: raise Hold(reason) from None
                       sleep(3)
               return get
+
+          APPROVED='BUY_REVIEW_APPROVED_REFERENCE_CLOSE_ONLY'
+          PUBLIC_REVIEW_REASONS={
+              APPROVED:'전 거래일 종가 기준 최종 매수 검토 조건 통과',
+              'HOLD_PRICE_MODEL':'업종 비교가격 모델 기준 미충족',
+              'HOLD_PRICE_ABOVE_LIMIT':'연구용 가격 상한 조건 미충족',
+              'HOLD_PRICE_REFERENCE':'비교가격 근거 부족',
+              'HOLD_MATERIAL_CAPITAL_EVENT':'중요 자본변동 공시 확인 필요',
+              'HOLD_CAPITAL_CONTINUITY':'자본·주식수 연속성 확인 필요',
+              'HOLD_CAPITAL_EVENT_EVIDENCE':'자본변동 공시 근거 확인 필요',
+              'HOLD_PERSISTENT_NEGATIVE_CASH_FLOW':'지속적인 영업현금흐름 악화',
+              'HOLD_FINAL_REVIEW_ERROR':'최종 매수 검토 평가 장애',
+              'HOLD_OTHER_REVIEW_CHECK':'기타 필수 검토 기준 미충족',
+          }
+          def review_details(candidates,summary,day,grades):
+              # Compare complete encrypted derived decision records to the exact
+              # aggregate. Never expose KIS source flags or valuation raw inputs.
+              need(isinstance(summary,dict) and summary.get('schema')=='FINAL_BUY_REVIEW_V1'
+                   and summary.get('market_date')==day and summary.get('state') in ('EVALUATED_REFERENCE_CLOSE_ONLY','HOLD_FINAL_REVIEW_ERROR')
+                   and summary.get('investment_authorized') is False and summary.get('order_enabled') is False
+                   and summary.get('intraday_prices_verified') is False,'FINAL_REVIEW_STATUS_INVALID')
+              states=Counter(); approved=Counter(); warnings=Counter(); prices=0; out={}
+              for row in candidates:
+                  c=row['code']; g=row['dart_verified_research']['verified_research_grade']
+                  z=row.get('final_buy_review',{}); state=z.get('state')
+                  need(z.get('code')==c and z.get('market_date')==day and z.get('grade')==g and
+                       isinstance(state,str) and (state==APPROVED or re.fullmatch('HOLD_[A-Z0-9_]+',state)) and
+                       type(z.get('price_condition_met')) is bool and z.get('investment_authorized') is False and z.get('order') is False
+                       and isinstance(z.get('warning_codes'),list) and all(isinstance(x,str) and re.fullmatch('[A-Z0-9_]+',x) for x in z['warning_codes']),
+                       'FINAL_REVIEW_ROW_INVALID')
+                  need(c not in out and (state!=APPROVED or z['price_condition_met']),'FINAL_REVIEW_ROW_CONFLICT')
+                  states[state]+=1; prices+=int(z['price_condition_met']); warnings.update(z['warning_codes'])
+                  if state==APPROVED: approved[g]+=1
+                  safe=state if state in PUBLIC_REVIEW_REASONS else 'HOLD_OTHER_REVIEW_CHECK'
+                  out[c]={'state':safe,'price_condition_met':z['price_condition_met'],'approved_reference_close_only':state==APPROVED,
+                          'reason':PUBLIC_REVIEW_REASONS[safe],'investment_authorized':False}
+              need(len(out)==summary.get('review_candidate_count')==sum(grades.values()) and
+                   dict(states)==summary.get('review_states') and dict(approved)==summary.get('approved_grade_counts') and
+                   dict(warnings)==summary.get('warning_counts') and prices==summary.get('price_condition_count') and
+                   sum(approved.values())==summary.get('final_buy_review_count') and
+                   0<=sum(approved.values())<=prices<=len(out),'FINAL_REVIEW_AGGREGATE_MISMATCH')
+              if summary['state']=='HOLD_FINAL_REVIEW_ERROR':
+                  need(not prices and not approved and all(x['state']=='HOLD_FINAL_REVIEW_ERROR' for x in out.values()),'FINAL_REVIEW_ERROR_STATE_MISMATCH')
+              return out,{'state':summary['state'],'review_candidate_count':len(out),'price_condition_count':prices,
+                          'final_buy_review_count':sum(approved.values()),'approved_grade_counts':dict(approved),
+                          'investment_authorized':False}
+
+          def already_current(report,raw,st,expected):
+              if not isinstance(report,dict) or report.get('schema')!='V5_PUBLIC_DART_AB_BRIEFING_V1' or report.get('briefing_version')!=BRIEFING_VERSION:
+                  return False
+              if report.get('state')!=('PUBLIC_RESEARCH_BRIEFING_READY' if st.get('market_date')==expected else 'HISTORICAL_RESEARCH_BRIEFING_READY'): return False
+              if report.get('research_status_sha256')!=hashlib.sha256(raw).hexdigest() or report.get('research_run_id')!=st.get('run_id') or report.get('market_date')!=st.get('market_date') or report.get('expected_market_date')!=expected:
+                  return False
+              rows=report.get('candidates')
+              if not isinstance(rows,list) or not all(isinstance(x,dict) and x.get('research_only') is True and
+                      isinstance(x.get('code'),str) and re.fullmatch('[0-9A-Z]{6}',x['code']) and isinstance(x.get('name'),str) and bool(x['name'].strip()) and type(x.get('score')) is int and isinstance(x.get('final_review'),dict) and
+                      x['final_review'].get('investment_authorized') is False and x['final_review'].get('state') in PUBLIC_REVIEW_REASONS and
+                      type(x['final_review'].get('approved_reference_close_only')) is bool and type(x['final_review'].get('price_condition_met')) is bool and
+                      x['final_review']['approved_reference_close_only']==(x['final_review']['state']==APPROVED) for x in rows):
+                  return False
+              if len({x.get('code') for x in rows})!=len(rows) or dict(Counter(x.get('grade') for x in rows))!=st['stage_counts']['dart_verified_research_grade_counts']:
+                  return False
+              summary=st['final_buy_review']; current=report.get('final_review_summary',{})
+              if not isinstance(current,dict): return False
+              approvals=Counter(x['grade'] for x in rows if x['final_review']['approved_reference_close_only'])
+              prices=sum(x['final_review']['price_condition_met'] for x in rows)
+              return report.get('investment_authorized') is False and all(current.get(k)==summary.get(k) for k in ('state','review_candidate_count','price_condition_count','final_buy_review_count','approved_grade_counts','investment_authorized')) and dict(approvals)==summary['approved_grade_counts'] and prices==summary['price_condition_count']
 
           def publish_row(row, market, fsc, link):
               # No raw market/broker observations or filing rows are copied into the output.
@@ -197,6 +315,7 @@ jobs:
                                  'owner_equity_leverage':{25:'자기자본 대비 부채 80% 이하',15:'자기자본 대비 부채 80% 초과 150% 이하',0:'자기자본 대비 부채 150% 초과'}[p2],
                                  'ttm_profit':{25:'최근 12개월 순이익이 연간 순이익 이상',15:'최근 12개월 순이익이 연간의 85% 이상',0:'최근 12개월 순이익이 연간의 85% 미만'}[p3],
                                  'valuation':{25:'연간 EPS/BPS 계산 PER 12 이하 및 PBR 1.5 이하',15:'연간 EPS/BPS 계산 PER 20 이하 및 PBR 3 이하'}[val]},
+                      'calculated_annual_per':str(pe.quantize(D('0.01'))),'calculated_annual_pbr':str(pb.quantize(D('0.01'))),
                       'financial_evidence_note':warning,'annual_filing_receipt':rc,'research_only':True}
 
 
@@ -207,12 +326,16 @@ jobs:
               expected=cal.previous_session(str(now.date())).strftime('%Y%m%d')
               raw=Path(STATUS).read_bytes(); st=json.loads(raw); day=st['market_date']
               need(bool(re.fullmatch(r'\d{8}',day)) and day<=expected,'INVALID_RESEARCH_DATE')
-              if os.environ['GITHUB_EVENT_NAME']=='schedule': need(day==expected,'WAIT_CURRENT_RESEARCH_RESULT')
+              if os.environ['GITHUB_EVENT_NAME'] in ('schedule','workflow_run'): need(day==expected,'WAIT_CURRENT_RESEARCH_RESULT')
               date=dt.datetime.strptime(day,'%Y%m%d').date(); need(cal.is_session(str(date)),'INVALID_RESEARCH_SESSION')
               next_day=cal.next_session(str(date)).date()
               need(now.date()>next_day or (now.date()==next_day and now.hour>=13),'WAIT_PUBLIC_DATA_AFTER_1300')
               need(st['state']=='FULL_SCOPE_RESEARCH_ONLY' and st['filing_inventory_complete'] is True and st['filing_scanned_through']==day and st['investment_decisions_authorized'] is False,'RESEARCH_STATUS_NOT_VERIFIED')
               grade_counts=st['stage_counts']['dart_verified_research_grade_counts']; need(set(grade_counts)<= {'A','B'} and all(type(v) is int and v>0 for v in grade_counts.values()),'GRADE_COUNTS_INVALID')
+              if Path(OUT).is_file():
+                  try: current=json.loads(Path(OUT).read_text(encoding='utf-8'))
+                  except (OSError,ValueError): current=None
+                  if already_current(current,raw,st,expected): raise Hold('SKIP_PUBLIC_AB_ALREADY_CURRENT')
               # Locate the single revision actually committed with the aggregate status;
               # never guess latest ciphertext from dates, counts, or revision directory order.
               head=git('rev-parse','HEAD').decode().strip(); slug=urllib.parse.urlencode({'sha':head,'path':STATUS,'per_page':1})
@@ -228,6 +351,10 @@ jobs:
               snap=read_snapshot(p,key); need(snap['snapshot_sha256']==p.parent.name and snap['market_date']==day and snap['scope_sha256']==st['scope_sha256'] and len(snap['rows'])==st['market_rows'],'SNAPSHOT_STATUS_MISMATCH')
               candidates=[r for r in snap['rows'] if r.get('dart_verified_research',{}).get('verified_research_grade') in ('A','B')]
               need(dict(Counter(r['dart_verified_research']['verified_research_grade'] for r in candidates))==grade_counts,'SNAPSHOT_GRADE_COUNTS_MISMATCH')
+              from v5_full_buy_review import validate_summary
+              try: final_summary=validate_summary(st['final_buy_review'],day,grade_counts)
+              except Exception: raise Hold('FINAL_REVIEW_STATUS_INVALID') from None
+              reviews,public_final_summary=review_details(candidates,final_summary,day,grade_counts)
               src=st['source_commit']; need(bool(re.fullmatch('[0-9a-f]{40}',src)),'INVALID_INPUT_COMMIT')
               git('fetch','--no-tags','--depth=1','origin',src)
               market_rows=list(csv.DictReader(io.StringIO(read_git(src,'data/latest.csv').decode('utf-8-sig'))))
@@ -238,23 +365,24 @@ jobs:
               need(COLLECTOR.is_file(),'PUBLIC_API_OFFICIAL_COLLECTOR_MISSING')
               endpoint=official_endpoint(COLLECTOR.read_text(encoding='utf-8-sig'))
               print('PUBLIC_API_OPERATION',endpoint.rsplit('/',1)[1])
-              portal=portal_rows(day,market_fetcher(day,fsc_key,endpoint)); counts=Counter(r['market'] for r in portal.values())
-              need(counts['KOSPI']>=500 and counts['KOSDAQ']>=1000 and len(portal)>=2000,'PUBLIC_MARKET_COVERAGE_INCOMPLETE')
+              portal,fetch_mode=fetch_candidates(day,[r['code'] for r in candidates],lambda code:market_fetcher(day,fsc_key,endpoint,code=code))
+              print('PUBLIC_AB_SOURCE_SCOPE',fetch_mode,'VERIFIED_CANDIDATE_ROWS',len(portal))
               rows=[]
               for r in candidates:
                   c=r['code']; need(c in market and c in portal,'PUBLIC_CANDIDATE_NOT_MATCHED')
-                  rows.append(publish_row(r,market[c],portal[c],link))
+                  z=publish_row(r,market[c],portal[c],link); z['final_review']=reviews[c]; rows.append(z)
               need(len({r['code'] for r in rows})==len(rows),'DUPLICATE_PUBLIC_CANDIDATE')
-              report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','market_date':day,'expected_market_date':expected,
+              report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','briefing_version':BRIEFING_VERSION,'market_date':day,'expected_market_date':expected,
                       'state':'PUBLIC_RESEARCH_BRIEFING_READY' if day==expected else 'HISTORICAL_RESEARCH_BRIEFING_READY',
                       'generated_kst':now.isoformat(),'research_run_id':st['run_id'],'research_status_sha256':hashlib.sha256(raw).hexdigest(),
-                      'grade_counts':grade_counts,'candidates':sorted(rows,key=lambda r:(r['grade'],-r['score'],r['code'])),
+                      'grade_counts':grade_counts,'public_source_scope':fetch_mode,'final_review_summary':public_final_summary,
+                      'candidates':sorted(rows,key=lambda r:(not r['final_review']['approved_reference_close_only'],r['grade'],-r['score'],r['code'])),
                       'source_attribution':{'market':'금융위원회_주식시세정보 (공공데이터포털, KRX 제공)','market_url':'https://www.data.go.kr/data/15094808/openapi.do','financial':'금융감독원 OpenDART 공시','financial_url':'https://opendart.fss.or.kr/'},
-                      'note':'기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 연구등급이며 최종 매수 승인이나 적정가격이 아님. KIS 또는 KRX 원본 수치 미공개.',
+                      'note':'기존 DART 직접 검증 연구등급과 공개 시세의 동일 날짜·종목·가격·시총·상장주식수 및 자체 점수 일치 검증. 최종 매수 검토는 자체 판단 결과이며 직전 거래일 종가 기준(투자실행 승인·자동주문 아님). KIS 또는 KRX 원본 수치·비공개 위험지표·개별 가격범위는 미공개.',
                       'investment_authorized':False}
               Path('/tmp/v5-public-ab-status-blob').write_text(sha_blob(raw))
               Path('/tmp/v5-public-ab-validated.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-              print('PUBLIC_AB_VERIFIED',day,'A',grade_counts.get('A',0),'B',grade_counts.get('B',0))
+              print('PUBLIC_AB_VERIFIED',day,'A',grade_counts.get('A',0),'B',grade_counts.get('B',0),'PRICE_PASS',public_final_summary['price_condition_count'],'FINAL_REVIEW_PASS',public_final_summary['final_buy_review_count'])
 
 
           def test():
@@ -307,6 +435,39 @@ jobs:
               mock=MockOpener([urllib.error.URLError('private fixture'),urllib.error.URLError('private fixture')])
               reject(lambda:market_fetcher(day,'fixture-key',endpoint,mock,lambda _:None)(1),'PUBLIC_API_NETWORK_OR_TIMEOUT')
               need(mock.calls==2,'TEST_NETWORK_RETRY_BOUND')
+              def target_payload(items,total=None):
+                  return {'response':{'header':{'resultCode':'00'},'body':{'totalCount':len(items) if total is None else total,'pageNo':1,'numOfRows':20,'items':{'item':items}}}}
+              prefixed={**item,'srtnCd':'A'+c}
+              need(targeted_quote(day,c,target_payload([prefixed]))==f,'TEST_TARGET_PREFIX')
+              reject(lambda:targeted_quote(day,c,target_payload([{**item,'basDt':'20261223'}])),'PUBLIC_API_DATE_MISMATCH')
+              reject(lambda:targeted_quote(day,c,target_payload([{**item,'srtnCd':'654321'}])),'PUBLIC_API_TARGET_EXACT_CODE_NOT_FOUND')
+              reject(lambda:targeted_quote(day,c,target_payload([item,prefixed])),'PUBLIC_API_DUPLICATE_CODE')
+              reject(lambda:targeted_quote(day,c,target_payload([item],2775)),'PUBLIC_API_TARGET_FILTER_NOT_HONORED')
+              seen=[]
+              def fixture_factory(code):
+                  seen.append(code); need(code==c,'TEST_TARGET_NO_WHOLE_MARKET')
+                  return lambda _:target_payload([prefixed])
+              need(fetch_candidates(day,[c],fixture_factory)==({c:f},'CANDIDATE_ONLY') and seen==[c],'TEST_TARGET_MODE')
+              class TargetOpener(MockOpener):
+                  def open(self,req,timeout):
+                      q=urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+                      need(q.get('likeSrtnCd')==[c] and q.get('numOfRows')==['20'] and q.get('basDt')==[day],'TEST_TARGET_QUERY_PARAMS')
+                      return super().open(req,timeout)
+              mock=TargetOpener([json.dumps(target_payload([prefixed])).encode()])
+              need(targeted_quote(day,c,market_fetcher(day,'fixture-key',endpoint,mock,lambda _:None,code=c)(1))==f and mock.calls==1,'TEST_TARGET_FETCH')
+              review_rows=[]
+              for cc,gg,state,price in [('111111','A','HOLD_PRICE_MODEL',False),('222222','A','HOLD_PRICE_MODEL',False),('333333','B',APPROVED,True),('444444','B','HOLD_MATERIAL_CAPITAL_EVENT',True)]:
+                  review_rows.append({'code':cc,'dart_verified_research':{'verified_research_grade':gg},'final_buy_review':{'code':cc,'grade':gg,'market_date':day,'state':state,'price_condition_met':price,'warning_codes':[],'investment_authorized':False,'order':False,'trading_risk_state':'DO_NOT_EXPOSE','price_review':{'raw_fixture':'DO_NOT_EXPOSE'}}})
+              summary={'schema':'FINAL_BUY_REVIEW_V1','market_date':day,'state':'EVALUATED_REFERENCE_CLOSE_ONLY','review_candidate_count':4,'price_condition_count':2,'final_buy_review_count':1,'approved_grade_counts':{'B':1},'review_states':{'HOLD_PRICE_MODEL':2,APPROVED:1,'HOLD_MATERIAL_CAPITAL_EVENT':1},'warning_counts':{},'investment_authorized':False,'order_enabled':False,'intraday_prices_verified':False}
+              rr,ss=review_details(review_rows,summary,day,{'A':2,'B':2})
+              need(rr['333333']['approved_reference_close_only'] is True and rr['444444']['state']=='HOLD_MATERIAL_CAPITAL_EVENT' and ss['final_buy_review_count']==1 and 'DO_NOT_EXPOSE' not in json.dumps(rr),'TEST_PUBLIC_FINAL_REVIEW')
+              reject(lambda:review_details(review_rows,{**summary,'final_buy_review_count':0},day,{'A':2,'B':2}),'FINAL_REVIEW_AGGREGATE_MISMATCH')
+              fixture_status={'market_date':day,'run_id':'123','stage_counts':{'dart_verified_research_grade_counts':{'A':2,'B':2}},'final_buy_review':summary}
+              fixture_raw=json.dumps(fixture_status).encode()
+              fixture_report={'schema':'V5_PUBLIC_DART_AB_BRIEFING_V1','briefing_version':BRIEFING_VERSION,'market_date':day,'expected_market_date':day,'state':'PUBLIC_RESEARCH_BRIEFING_READY','research_run_id':'123','research_status_sha256':hashlib.sha256(fixture_raw).hexdigest(),'investment_authorized':False,'final_review_summary':ss,'candidates':[{'code':x['code'],'name':'fixture','grade':x['dart_verified_research']['verified_research_grade'],'score':85 if x['dart_verified_research']['verified_research_grade']=='A' else 70,'research_only':True,'final_review':rr[x['code']]} for x in review_rows]}
+              need(already_current(fixture_report,fixture_raw,fixture_status,day),'TEST_REUSE_CURRENT')
+              need(not already_current(fixture_report,fixture_raw+b' ',fixture_status,day),'TEST_NO_REUSE_CHANGED_STATUS')
+              print('PUBLIC_AB_TARGET_AND_FINAL_REVIEW_TEST_PASS')
               print('PUBLIC_API_ENDPOINT_AND_ERROR_TEST_PASS')
               print('PUBLIC_AB_SELF_TEST_PASS')
 
