@@ -1,0 +1,30 @@
+{
+  "candidate_count": 29,
+  "candidate_matches": 29,
+  "candidate_state": "RESEARCH_QUEUE_ONLY",
+  "counts": {
+    "price_equals_krx_close": 762,
+    "price_unmatched": 1910
+  },
+  "daily_chart_probe_comparison": {
+    "chart_and_quote_both_differ_krx": 2,
+    "chart_and_quote_both_match_krx": 3,
+    "original_probe_comparable": 5,
+    "original_probe_differs_krx": 2,
+    "original_probe_matches_krx": 3,
+    "stored_probes": 5
+  },
+  "daily_chart_probe_diagnostic_only": true,
+  "final_buy_signals": 0,
+  "investment_decisions_authorized": false,
+  "krx_reference_date": "20261229",
+  "observation_session": "20261229",
+  "observations": 2672,
+  "official_krx_per_pbr_verified": false,
+  "ratio_effective_date_verified": false,
+  "sector_date_verified": false,
+  "sector_groups": 29,
+  "sector_rows": 2652,
+  "sector_source": "KIS_BROKER_BSTP_KOR_ISNM",
+  "state": "KIS_BROKER_COMPARISON"
+}
